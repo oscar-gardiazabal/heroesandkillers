@@ -83,6 +83,12 @@ const config = {
       vue: {
         prettify: false
       },
+      scss: {
+        implementation: require('sass')
+      },
+      sass: {
+        implementation: require('sass')
+      },
       // https://github.com/nuxt/nuxt.js/issues/7328
       imgUrl: { esModule: false }
     },

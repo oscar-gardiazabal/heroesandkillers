@@ -4,6 +4,11 @@ workflows:
     max_build_duration: 30
     instance_type: mac_mini_m2
     environment:
+      integrations:
+        app_store_connect: app_store_connect
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.heroesandkillers.app
       node: 22
       xcode: latest
       cocoapods: default
@@ -11,36 +16,46 @@ workflows:
         BUNDLE_ID: "com.heroesandkillers.app"
         APP_URL: "https://heroesandkillers.pages.dev"
         API_URL: "https://hmpfdhzx52.execute-api.us-east-1.amazonaws.com"
-      # In Codemagic UI -> Integrations / Environment variables:
-      # Connect App Store Connect integration named "app_store_connect"
-      # (reusing AuthKey_R85FWDP766.p8, Key ID, Issuer ID).
     scripts:
-      - name: Build static Nuxt bundle (Node 12 compatible or via NVM)
+      - name: Build static Nuxt bundle
         script: |
           export NVM_DIR="$HOME/.nvm"
-          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" || true
-          if command -v nvm >/dev/null 2>&1; then
-            nvm install 12 && nvm use 12
-          fi
+          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+          nvm install 16 && nvm use 16
           cd nuxt
-          npm ci || npm install --legacy-peer-deps
-          NODE_ENV=production NUXT_BUILD_DIR=.nuxt-mobile CAPACITOR_BUILD=true APP_URL="$APP_URL" API_URL="$API_URL" npx nuxt generate
+          npm ci --ignore-scripts || npm install --ignore-scripts --no-audit --no-fund
+          NODE_ENV=production NUXT_BUILD_DIR=.nuxt-mobile CAPACITOR_BUILD=true APP_URL="$APP_URL" API_URL="$API_URL" ./node_modules/.bin/nuxt generate
           rm -f dist/404.html
-      - name: Install & sync Capacitor iOS
+      - name: Sync Capacitor iOS & CocoaPods
         script: |
+          export NVM_DIR="$HOME/.nvm"
+          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+          nvm use 22 || nvm install 22
           cd mobile
           npm ci
           npx cap sync ios
-      - name: Install CocoaPods
+          cd ios/App
+          pod install --repo-update
+      - name: Set build number & apply code signing profiles
         script: |
-          cd mobile/ios/App && pod install --repo-update
-      - name: Fetch signing files and build IPA
+          ruby -e '
+            require "xcodeproj"
+            proj = Xcodeproj::Project.open("mobile/ios/App/App.xcodeproj")
+            target = proj.targets.find { |t| t.name == "App" }
+            target.build_configurations.each do |cfg|
+              cfg.build_settings["CURRENT_PROJECT_VERSION"] = ENV["PROJECT_BUILD_NUMBER"] || "1"
+            end
+            proj.save
+          '
+          xcode-project use-profiles
+      - name: Build IPA for App Store Connect
         script: |
           xcode-project build-ipa \
             --workspace mobile/ios/App/App.xcworkspace \
             --scheme App
     artifacts:
       - mobile/ios/App/build/ios/ipa/*.ipa
+      - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
