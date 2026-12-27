@@ -1,0 +1,16 @@
+{
+  "dependencies": {
+    "serverless-apigw-binary": "^0.4.4",
+    "serverless-cloudfront-invalidate": "^1.4.0",
+    "serverless-domain-manager": "^3.3.2",
+    "serverless-dotenv-plugin": "^2.3.2",
+    "serverless-layers": "^2.2.2",
+    "serverless-plugin-cloudfront-lambda-edge": "^2.1.0",
+    "serverless-plugin-git-variables": "^4.0.0",
+    "serverless-plugin-layer-manager": "^1.0.5",
+    "serverless-plugin-warmup": "^4.9.0",
+    "serverless-pseudo-parameters": "^2.5.0",
+    "serverless-s3-sync": "^1.14.3",
+    "serverless-scriptable-plugin": "^1.0.5"
+  }
+}

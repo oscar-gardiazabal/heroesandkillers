@@ -1,0 +1,68 @@
+// https://typescript.nuxtjs.org/guide/setup.html#installation
+// https://github.com/vuejs/vetur/issues/762
+// Vetur PROJECT MUST BE ON TOP OF WORKSPACE TO WORK PROPERLY!
+{
+  "compilerOptions": {
+    // https://stackoverflow.com/questions/59787574/typescript-tsconfig-settings-for-node-js-12/59787575#59787575
+    "target": "es2018",
+    "module": "esnext",
+    "moduleResolution": "node",
+    "lib": [
+      "esnext",
+      "esnext.asynciterable",
+      "dom"
+    ],
+    "esModuleInterop": true,
+    "allowJs": true,
+    // "sourceMap": true,
+    "strict": true,
+    "noEmit": true,
+    "baseUrl": "./",
+    "paths": {
+      "~/*": [
+        "./src/*"
+      ],
+      "@/*": [
+        "./src/*"
+      ]
+    },
+    "types": [
+      "@types/node",
+      "@nuxt/types",
+      // "nuxt-i18n/types",
+      // "vue-i18n/types",
+      "vue-router/types",
+      // "@nuxt/vue-app",
+      // "@nuxtjs/vuetify",
+      // // "vuetify",
+      "@types/google.analytics",
+      // "vue-async-computed",
+      "cordova-plugin-purchase",
+      // // "vue-meta"
+    ],
+    // CUSTOM:
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "noImplicitReturns": false,
+    "pretty": true,
+    "removeComments": true,
+    "importHelpers": true,
+    "noImplicitAny": false,
+    "noUnusedLocals": true,
+  },
+  "exclude": [
+    "node_modules",
+    "./node_modules",
+    "./**/node_modules",
+    "**/node_modules"
+  ],
+  // CUSTOM:
+  "include": [
+    //https://gulpjs.com/docs/en/getting-started/explaining-globs
+    // "tests/**/*.ts",
+    "./src/**/*.ts",
+    "./src/**/*.vue",
+    "./src/**/*.d.ts"
+, "src/static/easeljs_Touch.js", "src/static/FilteredSprite.js", "src/static/Filter.js", "src/static/ColorFilter.js"  ]
+}

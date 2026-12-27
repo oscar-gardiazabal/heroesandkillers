@@ -1,0 +1,28 @@
+{
+  "appId": "com.heroesandkillers.app",
+  "appName": "Heroes & Killers",
+  "webDir": "../nuxt/dist",
+  "backgroundColor": "#15100b",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#15100b"
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#15100b",
+    "scheme": "com.heroesandkillers.app"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1500,
+      "launchAutoHide": false,
+      "backgroundColor": "#15100b",
+      "androidScaleType": "CENTER_CROP",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#1a130c"
+    }
+  }
+}

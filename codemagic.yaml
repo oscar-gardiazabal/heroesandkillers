@@ -1,0 +1,48 @@
+workflows:
+  heroesandkillers-ios:
+    name: Heroes & Killers iOS (Capacitor)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      node: 22
+      xcode: latest
+      cocoapods: default
+      vars:
+        BUNDLE_ID: "com.heroesandkillers.app"
+        APP_URL: "https://heroesandkillers.pages.dev"
+        API_URL: "https://hmpfdhzx52.execute-api.us-east-1.amazonaws.com"
+      # In Codemagic UI -> Integrations / Environment variables:
+      # Connect App Store Connect integration named "app_store_connect"
+      # (reusing AuthKey_R85FWDP766.p8, Key ID, Issuer ID).
+    scripts:
+      - name: Build static Nuxt bundle (Node 12 compatible or via NVM)
+        script: |
+          export NVM_DIR="$HOME/.nvm"
+          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" || true
+          if command -v nvm >/dev/null 2>&1; then
+            nvm install 12 && nvm use 12
+          fi
+          cd nuxt
+          npm ci || npm install --legacy-peer-deps
+          NODE_ENV=production NUXT_BUILD_DIR=.nuxt-mobile CAPACITOR_BUILD=true APP_URL="$APP_URL" API_URL="$API_URL" npx nuxt generate
+          rm -f dist/404.html
+      - name: Install & sync Capacitor iOS
+        script: |
+          cd mobile
+          npm ci
+          npx cap sync ios
+      - name: Install CocoaPods
+        script: |
+          cd mobile/ios/App && pod install --repo-update
+      - name: Fetch signing files and build IPA
+        script: |
+          xcode-project build-ipa \
+            --workspace mobile/ios/App/App.xcworkspace \
+            --scheme App
+    artifacts:
+      - mobile/ios/App/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false

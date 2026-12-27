@@ -1,0 +1,26 @@
+version: "2.1"
+
+services:
+
+  hak.abc:
+    # image: node:10.15.1
+    image: node:12.16.3
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.hak.rule=Host(`hak.localhost`) || Host(`hak.abc`)
+    working_dir: "/var/www/app/nuxt"
+    volumes:
+      - ../:/var/www/app
+    command: bash -c "npm run dev-node"
+    environment:
+      HOST: 0.0.0.0
+    user: ${CURRENT_UID}
+    ports:
+      - "3000"
+    restart: on-failure
+    networks:
+      - web
+
+networks:
+  web:
+    external: true

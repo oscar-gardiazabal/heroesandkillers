@@ -1,0 +1,31 @@
+{
+  "name": "heroesandkillers-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Capacitor native shell (Android & iOS) for Heroes & Killers",
+  "scripts": {
+    "assets": "capacitor-assets generate --assetPath assets",
+    "sync": "cap sync",
+    "sync:android": "cap sync android",
+    "sync:ios": "cap sync ios",
+    "android:apk": "./build-mobile.sh android-apk",
+    "android:aab": "./build-mobile.sh android-aab",
+    "publish:stores": "node scripts/publish-stores.js",
+    "publish:play": "node scripts/publish-stores.js --play",
+    "publish:apple": "node scripts/publish-stores.js --apple"
+  },
+  "dependencies": {
+    "@capacitor-community/apple-sign-in": "^7.1.0",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/browser": "^7.0.5",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.5",
+    "@capacitor/status-bar": "^7.0.6"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/ios": "^7.0.0"
+  }
+}

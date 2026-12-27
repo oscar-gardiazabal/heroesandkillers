@@ -1,0 +1,29 @@
+{
+  "appName": "Heroes & Killers",
+  "packageName": "com.heroesandkillers.app",
+  "ascAppId": "6852757070",
+  "privacyPolicyUrl": "https://heroesandkillers.pages.dev/privacidad",
+  "supportUrl": "https://heroesandkillers.pages.dev/privacidad",
+  "marketingUrl": "https://heroesandkillers.pages.dev",
+  "contactEmail": "trollderiu@gmail.com",
+  "copyright": "© 2026 Heroes & Killers",
+  "locales": {
+    "es-ES": {
+      "title": "Heroes & Killers",
+      "subtitle": "Estrategia táctica y ligas",
+      "shortDescription": "Forma tu escuadrón táctico 3×5, entrena cada jornada y conquista tu liga.",
+      "promotionalText": "Entrena a tus héroes, ajusta tu formación 3×5 y compite en ligas multijugador por divisiones.",
+      "keywords": "estrategia,tactica,liga,auto battler,rpg,escuadron,mazmorras,turnos,pvp,clanes",
+      "fullDescription": "Heroes & Killers es un juego de estrategia táctica por escuadrones y ligas multijugador en cuadrícula 3×5.\n\n• LIGA POR DIVISIONES: Compite en divisiones de 10 clubes a doble vuelta con ascensos, descensos y recompensas de oro por cada victoria.\n• EQUIPO Y ACADEMIA: Reparte tus puntos semanales de entrenamiento entre Fuerza, Magia, Agilidad, Reflejos, Constitución, Defensa y Reacción, y desarrolla jóvenes promesas antes de ascenderlas o venderlas.\n• TÁCTICA EN CUADRÍCULA 3×5: Elige hasta 5 criaturas, asigna su posición, actitud (agresivo, moderado o cauto) y clase (Bárbaro, Arquero, Mago, Shinobi, Curandero o Paladín).\n• RAZAS, ELEMENTOS Y MUTACIONES: Combina Humanos, Goblins y No Muertos con 6 elementos y 6 mutaciones para desbloquear sinergias y dominar las subastas en Mazmorras."
+    },
+    "en-US": {
+      "title": "Heroes & Killers",
+      "subtitle": "Tactical 3x5 Squad & Leagues",
+      "shortDescription": "Build your 3x5 tactical squad, train every matchday, and conquer your league.",
+      "promotionalText": "Train your squad, craft your 3x5 grid formation, and battle rivals in division leagues.",
+      "keywords": "strategy,tactical,autobattler,rpg,league,squad,dungeon,fantasy,turnbased,pvp",
+      "fullDescription": "Heroes & Killers is a tactical squad strategy game and multiplayer division league played on a 3x5 battlefield grid.\n\n• DIVISION LEAGUES: Compete in 10-club double round-robin divisions with matchday gold rewards, promotions at the top, and relegations at the bottom.\n• SQUAD & ACADEMY: Allocate your weekly training points across Strength, Magic, Agility, Reflexes, Constitution, Defense, and Reaction, and raise young prospects before promoting or selling them.\n• 3x5 GRID TACTICS: Deploy up to 5 creatures, pick their tile, combat stance (aggressive, balanced, or cautious), and class (Barbarian, Archer, Mage, Shinobi, Healer, or Paladin).\n• RACES, ELEMENTS & MUTATIONS: Combine Humans, Goblins, and Undead with 6 elements and 6 mutations to unlock synergies and win live Dungeon auctions."
+    }
+  },
+  "reviewNotes": "La pantalla inicial y Mazmorras son públicas. Para probar Liga, Equipo, Academia y Batallas basta iniciar sesión con Apple o Google: el servidor aprovisiona automáticamente un club nuevo en la división activa sin requerir contraseña previa."
+}

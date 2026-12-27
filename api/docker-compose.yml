@@ -1,0 +1,23 @@
+version: '2.1'
+
+services:
+
+  api.hak.abc:
+    # image: node:12.16.3
+    image: node:10.15.1
+    command: npm run nodemon
+    volumes:
+      - ../:/usr/src/app
+    working_dir: "/usr/src/app/api"
+    ports:
+      - "80"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.hak-api.rule=Host(`hak-api.localhost`) || Host(`api.hak.abc`)
+    restart: on-failure
+    networks:
+      - web
+
+networks:
+  web:
+    external: true

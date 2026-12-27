@@ -1,0 +1,31 @@
+<template>
+  <div class="contenedor" id="bloqueEntrenamiento" style="height: 100%">
+    <div class="titulo">
+      ENTRENAMIENTO
+      <!--<div class="iconoVer"></div>-->
+    </div>
+
+    <div class="cuerpo">
+      <div id="tablasAcciones">
+        <br />
+        <table id="entrenamiento"></table>
+        <br />
+        <table id="selectsEntrenamiento" style="width: 100%"></table>
+      </div>
+      <div style="text-align: right">
+        <button
+          id="botonEntreno"
+          style="margin-right: 15px"
+          onclick="asignarEntreno();"
+          disabled="disabled"
+        >
+          Guardar
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script lang="ts">
+function visualize() {}
+</script>

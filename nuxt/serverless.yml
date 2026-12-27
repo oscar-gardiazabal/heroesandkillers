@@ -1,0 +1,338 @@
+# https://github.com/tonyfromundefined/nuxt-serverless
+
+# CREATE DOMAIN/S: (API GATEWAY -> CUSTOM DOMAIN NAMES)
+# SLS_DEBUG=* sls create_domain
+# SLS_DEBUG=* sls delete_domain
+
+service: censurado-nuxt
+
+plugins:
+  - node_modules/serverless-s3-sync/index.js
+  - node_modules/serverless-apigw-binary/src/index.js
+  - node_modules/serverless-plugin-git-variables/lib/index.js
+  - node_modules/serverless-pseudo-parameters/lib/index.js
+  # - node_modules/serverless-cloudfront-invalidate/index.js
+  - node_modules/serverless-plugin-warmup/src/index.js
+  - node_modules/serverless-domain-manager/dist/index.js
+  # - node_modules/serverless-plugin-layer-manager/LayerManagerPlugin.js
+  # - node_modules/serverless-layers/lib/index.js
+
+package:
+  individually: true
+  excludeDevDependencies: true
+  exclude:
+    - "*"
+    - "*/**/*.map"
+    - .nuxt/**
+    - layer/**
+    - layers/**
+    - nodejs/**
+    - src/**
+    #
+    - .deprecated/**
+    - .docker/**
+    - .serverless/**
+    - .serverless_plugins/**
+    - scripts/**
+    # https://velog.io/@ashnamuh/Serverless%EB%A5%BC-%EC%9D%B4%EC%9A%A9%ED%95%B4%EC%84%9C-Nuxt-%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8-AWS-lambda%EC%97%90-%EB%B0%B0%ED%8F%AC%ED%95%98%EA%B8%B0-m8jwvwwshc
+    - node_modules/**/.*
+    - node_modules/**/.*/**
+    - node_modules/**/node_modules/**
+    # - '**/node_modules/**/node_modules/**'
+    # - '*/node_modules/**/node_modules/**'
+    - node_modules/**/bin/**
+    - node_modules/**/dev/**
+    - node_modules/**/es5/**
+    - node_modules/**/_esm5/**
+    - node_modules/**/_esm2015/**
+    - node_modules/**/bundles/**
+    - node_modules/**/docs/**
+    - node_modules/**/man/**
+    - node_modules/**/example/**
+    - node_modules/**/examples/**
+    - node_modules/**/test/**
+    - node_modules/**/tests/**
+    - node_modules/**/__tests__/**
+    - node_modules/**/testing/**
+    - node_modules/**/testdata/**
+    - node_modules/**/svgs/**
+    - node_modules/**/sprites/**
+    - node_modules/**/webfonts/**
+    - node_modules/**/scss/**
+    - node_modules/**/less/**
+    - node_modules/**/third_party/**
+    - node_modules/**/migrations/**
+    - node_modules/**/polyfill/**
+    - node_modules/**/platform-client-china/**
+    # - node_modules/**/types/** # "Error: Cannot find module './types/standard'"
+    - node_modules/**/*.md
+    - node_modules/**/*.lock
+    - node_modules/**/*-lock.*
+    - node_modules/**/*.yml
+    - node_modules/**/*.exe
+    - node_modules/**/*.txt
+    # - node_modules/**/*.map
+    - node_modules/**/*.ts
+    - node_modules/**/*.mjs
+    - node_modules/**/*.flow
+    - node_modules/**/*.es.*
+    - node_modules/**/*.es6.*
+    - node_modules/**/*.mjs.*
+    - node_modules/**/*.umd.*
+    - node_modules/**/*.html
+    - node_modules/**/*.svg
+    - node_modules/**/*.jpg
+    - node_modules/**/*.png
+    - node_modules/**/test.*
+    - node_modules/**/*.test.*
+    - node_modules/**/*.tests.*
+    - node_modules/**/license
+    - node_modules/**/LICENSE
+    - node_modules/**/LICENSE-MIT
+    - node_modules/**/AUTHORS
+    - node_modules/**/Makefile
+    - node_modules/**/webpack.config.js
+    - node_modules/**/tsconfig.json
+    #
+    - node_modules/.cache/**
+    - node_modules/typescript/**
+    - node_modules/aws-sdk/**
+    - node_modules/prettier/**
+    - node_modules/@babel/**
+    - node_modules/@types/**
+    - node_modules/core-js/**
+    - node_modules/@serverless/**
+    #
+    - node_modules/vuetify/dist/**
+    - node_modules/vuetify/src/**
+    #
+    # - node_modules/canvas/**
+    # - node_modules/@nuxt/typescript-build/**
+  include:
+    - .nuxt/dist/serverless.js
+    - .nuxt/dist/server/**
+    - src/api/**
+    - src/static/**
+    # https://velog.io/@ashnamuh/Serverless%EB%A5%BC-%EC%9D%B4%EC%9A%A9%ED%95%B4%EC%84%9C-Nuxt-%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8-AWS-lambda%EC%97%90-%EB%B0%B0%ED%8F%AC%ED%95%98%EA%B8%B0-m8jwvwwshc
+    - nuxt.config.js
+
+provider:
+  name: aws
+  profile: personal
+  runtime: nodejs10.x
+  stage: ${opt:stage, "master"}
+  region: us-east-1
+
+custom:
+#   prefix: '${self:provider.stage}.'
+#   sufix: '-${self:provider.stage}'
+
+  exportGitVariables: false
+
+  buckets:
+    ASSETS_BUCKET_NAME: ${self:service}-${self:provider.stage}-assets
+    STATIC_BUCKET_NAME: ${self:service}-${self:provider.stage}-static
+  
+  s3Sync:
+    # ONLY UPLOAD
+    - bucketName: ${self:custom.buckets.ASSETS_BUCKET_NAME}
+      localDir: .nuxt/dist/client
+      deleteRemoved: false
+    # DELETE OLD
+    - bucketName: ${self:custom.buckets.ASSETS_BUCKET_NAME}
+      localDir: .nuxt/dist/client
+
+  apigwBinary:
+    types:
+      - '*/*'
+
+  customDomain:
+    domainName: heroesandkillers.com
+    # certificateName: "heroesandkillers.com"
+    basePath: ''
+    stage: ${self:provider.stage}
+    createRoute53Record: true
+
+functions:
+  nuxt:
+    # name: ${self:service}-${self:provider.stage}-renderer
+    warmup: true
+    handler: .nuxt/dist/serverless.handler
+    memorySize: 3008 #default 1024 / max 3008
+
+    events:
+      - http:
+          path: /
+          method: any
+      - http:
+          path: /{proxy+}
+          method: any
+      - http:
+          path: /_nuxt/{proxy+}
+          method: any
+          integration: http-proxy
+          request:
+            uri: https://${self:custom.buckets.ASSETS_BUCKET_NAME}.s3.${self:provider.region}.amazonaws.com/{proxy}
+            parameters:
+              paths:
+                proxy: true
+      - http:
+          path: /static/{proxy+}
+          method: any
+          integration: http-proxy
+          request:
+            uri: https://${self:custom.buckets.STATIC_BUCKET_NAME}.s3.${self:provider.region}.amazonaws.com/{proxy}
+            parameters:
+              paths:
+                proxy: true
+
+resources:
+  Resources:
+    ClientAssetsBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:custom.buckets.ASSETS_BUCKET_NAME}
+        CorsConfiguration:
+          CorsRules:
+            -
+              AllowedOrigins:
+                - '*'
+              AllowedHeaders:
+                - '*'
+              AllowedMethods:
+                - GET
+                - HEAD
+              MaxAge: 3000
+              ExposedHeaders:
+                - x-amz-server-side-encryption
+                - x-amz-request-id
+                - x-amz-id-2
+
+    ClientAssetsBucketPolicy:
+      Type: AWS::S3::BucketPolicy
+      Properties:
+        Bucket:
+          Ref: ClientAssetsBucket
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement: [
+            {
+              Action: ['s3:GetObject'],
+              Effect: 'Allow',
+              Resource: {
+                Fn::Join: ['', ['arn:aws:s3:::', { Ref: 'ClientAssetsBucket' }, '/*']],
+              },
+              Principal: '*'
+            }
+          ]
+
+    ClientStaticBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:custom.buckets.STATIC_BUCKET_NAME}
+        CorsConfiguration:
+          CorsRules:
+            -
+              AllowedOrigins:
+                - '*'
+              AllowedHeaders:
+                - '*'
+              AllowedMethods:
+                - GET
+                - HEAD
+              MaxAge: 3000
+              ExposedHeaders:
+                - x-amz-server-side-encryption
+                - x-amz-request-id
+                - x-amz-id-2
+
+    ClientStaticBucketPolicy:
+      Type: AWS::S3::BucketPolicy
+      Properties:
+        Bucket:
+          Ref: ClientStaticBucket
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement: [
+            {
+              Action: ['s3:GetObject'],
+              Effect: 'Allow',
+              Resource: {
+                Fn::Join: ['', ['arn:aws:s3:::', { Ref: 'ClientStaticBucket' }, '/*']],
+              },
+              Principal: '*'
+            }
+          ]
+
+    WebsiteCDN:
+      Type: AWS::CloudFront::Distribution
+      Properties:
+        DistributionConfig:
+          Enabled: true
+          # Cheapest option by default (https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_DistributionConfig.html)
+          PriceClass: PriceClass_100
+          # Enable http2 transfer for better performances
+          HttpVersion: http2
+
+          # Origins are where CloudFront fetches content
+          Origins:
+            - Id: Nuxt
+              DomainName: "#{ApiGatewayRestApi}.execute-api.#{AWS::Region}.amazonaws.com"
+              OriginPath: "/${self:provider.stage}"
+              CustomOriginConfig:
+                OriginProtocolPolicy: "https-only" # S3 websites only support HTTP
+
+          DefaultCacheBehavior:
+            TargetOriginId: Nuxt
+            AllowedMethods: [GET, HEAD]
+            MinTTL: 31536000
+            DefaultTTL: 31536000
+            MaxTTL: 31536000
+            ForwardedValues:
+              QueryString: false
+            ViewerProtocolPolicy: redirect-to-https
+            # ViewerProtocolPolicy: allow-all
+            Compress: true # Serve files with gzip for browsers that support it
+
+          CustomErrorResponses:
+            # Do not cache HTTP errors
+            - ErrorCode: 400
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 403
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 404
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 405
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 414
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 416
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 500
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 501
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 502
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 503
+              ErrorCachingMinTTL: 0
+            - ErrorCode: 504
+              ErrorCachingMinTTL: 0
+
+          # Custom domain name
+          Aliases:
+            # - ${self:custom.prefix}heroesandkillers.com
+            - heroesandkillers.com
+
+          ViewerCertificate:
+            # ARN OF GENERIC CERTIFICATE CREATED IN ACM
+            AcmCertificateArn: arn:aws:acm:us-east-1:566135040237:certificate/f9f80ec3-c80e-4ad8-a099-d533276b75a6
+            # See https://docs.aws.amazon.com/fr_fr/cloudfront/latest/APIReference/API_ViewerCertificate.html
+            SslSupportMethod: "sni-only"
+            MinimumProtocolVersion: TLSv1.1_2016
+
+  Outputs:
+    CDNDistributionId:
+      Description: CDN
+      Value:
+        Ref: WebsiteCDN

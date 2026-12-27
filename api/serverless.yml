@@ -1,0 +1,57 @@
+service: heroesandkillers-api
+
+frameworkVersion: '2'
+
+provider:
+  name: aws
+  profile: personal
+  region: us-east-1
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  memorySize: 1024
+  timeout: 28
+  lambdaHashingVersion: 20201221
+  httpApi:
+    cors: false
+  environment:
+    NODE_ENV: production
+    APP_URL: https://heroesandkillers.pages.dev
+    JWT_SECRET: ${env:JWT_SECRET}
+    GOOGLE_CLIENT_SECRET: ${env:GOOGLE_CLIENT_SECRET}
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:*
+      Resource:
+        - arn:aws:dynamodb:us-east-1:*:table/hak_*
+        - arn:aws:dynamodb:us-east-1:*:table/hak_*/index/*
+
+package:
+  excludeDevDependencies: true
+  exclude:
+    - src/**
+    - .serverless/**
+    - .serverless_plugins/**
+    - dist/**/*.map
+    - node_modules/sharp/**
+    - node_modules/mysql2/**
+    - node_modules/everyauth/**
+    - node_modules/graphql/**
+    - node_modules/babel*/**
+    - node_modules/typescript/**
+    - node_modules/@types/**
+    - node_modules/nodemon/**
+    - node_modules/ts-loader/**
+    - node_modules/chrome-aws-lambda/**
+
+functions:
+  api:
+    handler: dist/serverless.handler
+    events:
+      - httpApi: '*'
+
+  scheduler:
+    handler: dist/serverless.cronScheduler
+    timeout: 60
+    events:
+      - schedule: rate(10 minutes)
