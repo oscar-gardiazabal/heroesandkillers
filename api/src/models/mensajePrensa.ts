@@ -24,8 +24,11 @@ const schema = {
 }
 
 export default dynamoose.model("hak_mensajePrensa", new dynamoose.Schema(schema, { timestamps: true }), {
-  // update: true,
-  // create: true,
+  create: process.env.NODE_ENV !== "production",
+  waitForActive: {
+    enabled: false,
+    check: { timeout: 180000, frequency: 1000 },
+  },
 });
 
 export type MensajePrensa = SchemaType<typeof schema>;

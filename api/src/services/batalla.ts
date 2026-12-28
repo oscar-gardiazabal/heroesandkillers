@@ -1,3 +1,4 @@
+import * as dynamoose from "dynamoose";
 import UsuarioModel, { Usuario } from "@/models/usuario";
 import BatallaModel, { Batalla } from "@/models/batalla";
 import { batchDeleteChunked } from "@/models/types";
@@ -47,25 +48,53 @@ function advanceBattleDays(date: Date, steps: number): void {
   }
 }
 
-// todas las jornadas de la division
-export async function crearBatallasCalendario(division: number): Promise<boolean> {
-  console.log("batalla crearBatallasCalendario");
+export async function claimBattleForCalculation(id: string): Promise<boolean> {
+  try {
+    await BatallaModel.update(
+      { id },
+      { calculos: -2 },
+      { condition: new dynamoose.Condition().where("calculos").eq(0) } as any
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
+export async function releaseBattleCalculationLock(id: string): Promise<void> {
+  try {
+    await BatallaModel.update(
+      { id },
+      { calculos: 0 },
+      { condition: new dynamoose.Condition().where("calculos").eq(-2) } as any
+    );
+  } catch (_) {}
+}
+
+// todas las jornadas de la division
+export async function crearBatallasCalendario(
+  division: number,
+  startNextMatchday = false
+): Promise<boolean> {
   await eliminarBatallasCalendario(division);
   await vaciarResultadosDivision(division);
 
-  const inicio = getLastBattleDate().getTime();
+  const inicioDate = getLastBattleDate();
+  if (startNextMatchday) {
+    advanceBattleDays(inicioDate, 1);
+  }
+  const inicio = inicioDate.getTime();
 
   let grupo = await getUsuariosDivision(division);
   if (!grupo || !grupo.length) return false;
 
   if (grupo.length < 10) {
-    //throw new Error("Invalid number of users (" + grupo.size() + ") in division = " + division);
-    await rellenarUsuarios(division);
+    await rellenarUsuarios(divisionAbsoluta(division));
     grupo = await getUsuariosDivision(division);
   }
+  if (grupo.length < 10) return false;
 
-  const promises: any[] = [];
+  const promises: Promise<any>[] = [];
 
   for (let i = 0; i < 9; i++) {
     promises.push(crearBatallaCalendario("liga", division, grupo[rotar(0, i)].id, grupo[9].id, inicio, i));
@@ -75,10 +104,7 @@ export async function crearBatallasCalendario(division: number): Promise<boolean
     promises.push(crearBatallaCalendario("liga", division, grupo[rotar(4, i)].id, grupo[rotar(5, i)].id, inicio, i));
   }
 
-  console.log("crearBatallaCalendario crearBatallaCalendario")
   await Promise.all(promises);
-  console.log("crearBatallaCalendario crearBatallaCalendario done")
-
   await ordenarPosiciones(division);
   return true;
 }
@@ -86,20 +112,15 @@ export async function crearBatallasCalendario(division: number): Promise<boolean
 
 // todas las jornadas de la division
 export async function crearBatallasAcademia(division: number): Promise<boolean> {
-  console.log("batalla crearBatallasCalendario");
-
-  console.log("batalla eliminarBatallasCalendario");
-
   const batallas = await BatallaModel.scan({
     division,
     tipo: "academia"
-  }).attributes(["id"]).exec();
+  }).attributes(["id"]).all().exec();
 
   if (batallas && batallas.length) {
-    const batallasIds = batallas.map(b => b.id);
-    console.log("batallasIds", batallasIds);
+    const batallasIds = batallas.map((b: any) => b.id).filter(Boolean);
     await batchDeleteChunked(BatallaModel, batallasIds);
-  };
+  }
 
   const inicio = getLastBattleDate().getTime();
 
@@ -107,12 +128,12 @@ export async function crearBatallasAcademia(division: number): Promise<boolean> 
   if (!grupo || !grupo.length) return false;
 
   if (grupo.length < 10) {
-    //throw new Error("Invalid number of users (" + grupo.size() + ") in division = " + division);
-    await rellenarUsuarios(division);
+    await rellenarUsuarios(divisionAbsoluta(division));
     grupo = await getUsuariosDivision(division);
   }
+  if (grupo.length < 10) return false;
 
-  const promises: any[] = [];
+  const promises: Promise<any>[] = [];
 
   for (let i = 0; i < 5; i++) {
     promises.push(crearBatallaAcademia(division, grupo[rotar(0, i)].id, grupo[9].id, inicio, i));
@@ -122,34 +143,29 @@ export async function crearBatallasAcademia(division: number): Promise<boolean> 
     promises.push(crearBatallaAcademia(division, grupo[rotar(4, i)].id, grupo[rotar(5, i)].id, inicio, i));
   }
 
-  console.log("crearBatallaCalendario crearBatallaAcademia")
   await Promise.all(promises);
-  console.log("crearBatallaCalendario crearBatallaAcademia done")
-
   return true;
 }
 
 async function eliminarBatallasCalendario(division: number): Promise<any> {
-  console.log("batalla eliminarBatallasCalendario");
-
-  const batallas = await BatallaModel.scan({ division }).attributes(["id"]).exec();
+  const batallas = await BatallaModel.scan({ division }).attributes(["id", "tipo"]).all().exec();
   if (!batallas || !batallas.length) return;
 
-  const batallasIds = batallas.map(b => b.id);
-  console.log("batalla batchDelete", batallasIds.length);
+  const batallasIds = batallas
+    .filter((b: any) => b && b.tipo !== "academia")
+    .map((b: any) => b.id)
+    .filter(Boolean);
+  if (!batallasIds.length) return;
 
   await batchDeleteChunked(BatallaModel, batallasIds);
 }
+
 async function vaciarResultadosDivision(division: number): Promise<any> {
-  console.log("batalla vaciarResultadosDivision", division);
-
-  const usuarios = await UsuarioModel.scan({ division }).attributes(["id"]).exec();
-
-  const promises: any[] = []
-  for (const usuario of usuarios) {
+  const usuarios = await UsuarioModel.scan({ division }).attributes(["id"]).all().exec();
+  const promises: Promise<any>[] = [];
+  for (const usuario of usuarios || []) {
     promises.push(UsuarioModel.update({ id: usuario.id }, { puntos: "0,0-0" }));
   }
-
   await Promise.all(promises);
 }
 
@@ -167,8 +183,14 @@ function rotar(numero: number, operacion: number): number {
 }
 
 async function crearBatallaDia(tipo: string, division: number, usuario1: string, usuario2: string, dia: number): Promise<Batalla> {
-  // const div = await getDivision(division);
-  const batallaDoc = await BatallaModel.create({ tipo, division, eqLoc: usuario1, eqVis: usuario2, fecha: dia });
+  const batallaDoc = await BatallaModel.create({
+    tipo,
+    division,
+    eqLocId: usuario1,
+    eqVisId: usuario2,
+    fecha: Math.floor(dia),
+    calculos: 0,
+  });
   return batallaDoc.toJSON() as Batalla;
 }
 
@@ -233,47 +255,48 @@ async function crearBatallaCalendario(tipo: string, division: number, usuario1: 
 }
 
 async function resultadoRandom(batalla: Batalla): Promise<string> {
-  console.log("resultadoRandom");
-
   const usuarioLocalDoc = await UsuarioModel.get(batalla.eqLocId);
-  const usuarioLocal = usuarioLocalDoc.toJSON();
-
   const usuarioVisitanteDoc = await UsuarioModel.get(batalla.eqVisId);
+  if (!usuarioLocalDoc || !usuarioVisitanteDoc) {
+    return "5-0";
+  }
+  const usuarioLocal = usuarioLocalDoc.toJSON();
   const usuarioVisitante = usuarioVisitanteDoc.toJSON();
 
   let resultado1 = Math.floor(Math.random() * 5);
   let resultado2 = Math.floor(Math.random() * 5);
 
-  let puntosLocal = Number(usuarioLocal.puntos.split(",")[0]);
-  let puntosVisitante = Number(usuarioVisitante.puntos.split(",")[0]);
+  let puntosLocal = Number((usuarioLocal.puntos || "0,0-0").split(",")[0]) || 0;
+  let puntosVisitante = Number((usuarioVisitante.puntos || "0,0-0").split(",")[0]) || 0;
 
   if (resultado1 > resultado2) {
     resultado1 = 5;
     puntosLocal++;
-
   } else {
     resultado2 = 5;
-    if (resultado1 == 5) {
+    if (resultado1 === 5) {
       resultado1 = 4;
     }
     puntosVisitante++;
   }
 
-  const promises: any[] = [];
+  if (batalla.tipo === "liga") {
+    const promises: Promise<any>[] = [];
 
-  const resultadosLocal = (usuarioLocal.puntos || "0,0-0").split(",")[1].split("-");
-  const resLoc1 = (Number(resultadosLocal[0]) || 0) + resultado1;
-  const resLoc2 = (Number(resultadosLocal[1]) || 0) + resultado2;
-  const puntosLoc = puntosLocal + "," + resLoc1 + "-" + resLoc2;
-  promises.push(UsuarioModel.update({ id: usuarioLocal.id }, { puntos: puntosLoc }));
+    const resultadosLocal = ((usuarioLocal.puntos || "0,0-0").split(",")[1] || "0-0").split("-");
+    const resLoc1 = (Number(resultadosLocal[0]) || 0) + resultado1;
+    const resLoc2 = (Number(resultadosLocal[1]) || 0) + resultado2;
+    const puntosLoc = puntosLocal + "," + resLoc1 + "-" + resLoc2;
+    promises.push(UsuarioModel.update({ id: usuarioLocal.id }, { puntos: puntosLoc }));
 
-  const resultadosVisitante = (usuarioVisitante.puntos || "0,0-0").split(",")[1].split("-");
-  const resVis1 = (Number(resultadosVisitante[0]) || 0) + resultado2;
-  const resVis2 = (Number(resultadosVisitante[1]) || 0) + resultado1;
-  const puntosVis = puntosVisitante + "," + resVis1 + "-" + resVis2;
-  promises.push(UsuarioModel.update({ id: usuarioVisitante.id }, { puntos: puntosVis }));
+    const resultadosVisitante = ((usuarioVisitante.puntos || "0,0-0").split(",")[1] || "0-0").split("-");
+    const resVis1 = (Number(resultadosVisitante[0]) || 0) + resultado2;
+    const resVis2 = (Number(resultadosVisitante[1]) || 0) + resultado1;
+    const puntosVis = puntosVisitante + "," + resVis1 + "-" + resVis2;
+    promises.push(UsuarioModel.update({ id: usuarioVisitante.id }, { puntos: puntosVis }));
 
-  await Promise.all(promises);
+    await Promise.all(promises);
+  }
 
   return resultado1 + "-" + resultado2;
 }
@@ -313,24 +336,20 @@ async function crearBatallaAcademia(division: number, usuario1: string, usuario2
 }
 
 export async function crearBatallasRepesca(division: number): Promise<boolean> {
-  console.log("batalla crearBatallasRepesca");
-
   const dia = await getLastDiaBatalla(division);
+  const d1 = dia > 0 ? new Date(dia * 1000) : getLastBattleDate();
+  d1.setHours(17, 0, 0, 0);
+  advanceBattleDays(d1, 1);
+  const dia1 = Math.floor(d1.getTime() / 1000);
 
-  let calendar = new Date();
-  if (dia > 0) {
-    calendar = new Date(dia * 1000);
-  }
-  calendar.setDate(27);
-
-  const dia1 = calendar.getTime() / 1000;
+  const d2 = new Date(d1.getTime());
+  advanceBattleDays(d2, 1);
+  const dia2 = Math.floor(d2.getTime() / 1000);
 
   const posicion = posicionAbsoluta(division, 2);
-
   const divAbsoluta = divisionAbsoluta(division);
   const divRelativa = subDivisionRelativa(division);
-
-  const nuevaSuvDiv = divRelativa * 3 + subDivisionesAnteriores(divAbsoluta + 1);
+  const nuevaSuvDiv = (divRelativa - 1) * 3 + subDivisionesAnteriores(divAbsoluta + 1) + 1;
 
   const oponente = posicionAbsoluta(nuevaSuvDiv, 7);
   const oponente2 = posicionAbsoluta(nuevaSuvDiv + 1, 7);
@@ -341,53 +360,51 @@ export async function crearBatallasRepesca(division: number): Promise<boolean> {
   const usuario3 = await loadUsuarioPosicion(oponente2);
   const usuario4 = await loadUsuarioPosicion(oponente3);
 
-  //not repesca like div 1.1        
   if (!usuario2 && !usuario3 && !usuario4) {
     return false;
   }
 
-  const promises: any[] = [];
+  const promises: Promise<any>[] = [];
 
   if (usuario1 && usuario4) {
     promises.push(crearBatallaDia("repesca", division, usuario1.id, usuario4.id, dia1));
   }
-
   if (usuario2 && usuario3) {
-    await crearBatallaDia("repesca", division, usuario2.id, usuario3.id, dia1);
+    promises.push(crearBatallaDia("repesca", division, usuario2.id, usuario3.id, dia1));
   }
-
-  const cal = new Date();
-  const dia2 = cal.setDate(cal.getDate() + 1);
-
   if (usuario3 && usuario1) {
-    await crearBatallaDia("repesca", division, usuario3.id, usuario1.id, dia2);
+    promises.push(crearBatallaDia("repesca", division, usuario3.id, usuario1.id, dia2));
+  }
+  if (usuario4 && usuario2) {
+    promises.push(crearBatallaDia("repesca", division, usuario4.id, usuario2.id, dia2));
   }
 
-  if (usuario4 && usuario2) {
-    await crearBatallaDia("repesca", division, usuario4.id, usuario2.id, dia2);
+  if (!promises.length) {
+    return false;
   }
 
   await Promise.all(promises);
-
   return true;
 }
 
 async function getLastDiaBatalla(division: number): Promise<number> {
-  const batallas = await BatallaModel.scan({ division, tipo: "liga" }).attributes(["fecha"]).exec();
+  const batallas = await BatallaModel.scan({ division, tipo: "liga" }).attributes(["fecha"]).all().exec();
   if (!batallas || !batallas.length) return 0;
-  const fechas = batallas.map(b => b.fecha);
+  const fechas = batallas.map((b: any) => Number(b.fecha) || 0);
   return Math.max(...fechas);
 }
 
 export async function getBatallasDivision(division: number): Promise<Batalla[]> {
-  console.log("batalla getBatallasDivision", division);
+  const batallas: any[] = ((await BatallaModel.scan({ division }).all().exec()) || []).filter(
+    (b: any) => b && b.tipo !== "academia"
+  );
 
-  const batallas: any[] = await BatallaModel.scan({ division }).exec();
-
-  if (!batallas || !batallas.length) {
+  if (!batallas.length) {
     const created = await checkCalendarioMapa(division);
     if (!created) return [];
-    const createdBatallas: any[] = await BatallaModel.scan({ division }).exec();
+    const createdBatallas: any[] = ((await BatallaModel.scan({ division }).all().exec()) || []).filter(
+      (b: any) => b && b.tipo !== "academia"
+    );
     return createdBatallas.sort((a, b) => a.fecha - b.fecha);
   }
 
@@ -395,55 +412,55 @@ export async function getBatallasDivision(division: number): Promise<Batalla[]> 
 }
 
 export async function checkCalendarioMapa(division: number): Promise<boolean> {
-  console.log("batalla checkCalendarioMapa", division);
-
-  const count = await getCountMapa(division)
-
+  const count = await getCountMapa(division);
   if (!count) {
-    return await crearBatallasCalendario(division);
+    return await crearBatallasCalendario(division, false);
   }
 
+  const all = ((await BatallaModel.scan({ division }).attributes(["calculos", "fecha", "tipo"]).all().exec()) || []).filter(
+    (b: any) => b && b.tipo !== "academia"
+  );
   const nowSec = Math.floor(Date.now() / 1000);
-  const diaBatalla = await getLastDiaBatalla(division);
-
-  if (diaBatalla < nowSec) {
-    if (getDiaMes() < 27) {
-      return await crearBatallasCalendario(division);
-    } else if (getDiaMes() == 27) {
-      if (division != 1) {
-        await copaLiga(division);
-        await crearBatallasRepesca(division);
-        return true;
-      }
+  const hasFutureOrUncalculated = all.some((b: any) => !b.calculos || Number(b.fecha || 0) > nowSec);
+  if (!hasFutureOrUncalculated) {
+    await copaLiga(division);
+    const hasRepesca = all.some((b: any) => b.tipo === "repesca");
+    if (!hasRepesca) {
+      const createdRepesca = await crearBatallasRepesca(division);
+      if (createdRepesca) return true;
     }
+    return await crearBatallasCalendario(division, true);
   }
 
   return false;
 }
 
-function getDiaMes(): number {
-  const date = new Date();
-  return date.getDate();
-}
-
 async function getCountMapa(division: number): Promise<number> {
-  console.log("batalla getCountMapa");
-  const response = await BatallaModel.scan({ division }).count().exec();
-  console.log("batalla getCountMapa done", response.count);
-  return Number(response.count);
+  const all = ((await BatallaModel.scan({ division }).attributes(["tipo"]).all().exec()) || []).filter(
+    (b: any) => b && b.tipo !== "academia"
+  );
+  return all.length;
 }
 
-export async function getBatallasUsuario(division: number, usuarioId: number): Promise<Batalla[]> {
-  console.log("batalla getBatallasUsuario", division, usuarioId);
+export async function getBatallasUsuario(division: number, usuarioId: string): Promise<Batalla[]> {
+  const [locales, visitantes] = await Promise.all([
+    BatallaModel.query({ eqLocId: usuarioId }).all().exec() as Promise<any[]>,
+    BatallaModel.query({ eqVisId: usuarioId }).all().exec() as Promise<any[]>,
+  ]);
 
-  const scan = BatallaModel.scan({ division, tipo: "liga" });
-  scan
-    .and().where("eqLocId").eq(usuarioId)
-    .or().where("eqVisId").eq(usuarioId);
+  const byId = new Map<string, Batalla>();
+  for (const item of [...(locales || []), ...(visitantes || [])]) {
+    if (!item || !item.id || byId.has(item.id)) continue;
+    if (Number(item.division) !== Number(division)) continue;
+    if (item.tipo !== "liga") continue;
+    byId.set(item.id, typeof item.toJSON === "function" ? item.toJSON() : item);
+  }
 
-  const batallas: any[] = await scan.exec();
+  const batallas = Array.from(byId.values()).sort(
+    (a, b) => Number(a.fecha || 0) - Number(b.fecha || 0)
+  );
 
-  if (!batallas || !batallas.length) {
+  if (!batallas.length) {
     await repararUsuarios(division);
   }
 
@@ -452,8 +469,6 @@ export async function getBatallasUsuario(division: number, usuarioId: number): P
 
 type EstadisticasType = { resultado: string, muertes: string, batalla: any[] };
 export async function setResultadoBatalla(id: string, estadisticas: EstadisticasType, alinLoc?: string, alinVis?: string): Promise<Batalla> {
-  console.log("setResultadoBatalla", id);
-
   const resultado = estadisticas.resultado;
   const payload = {
     resultado,
@@ -473,13 +488,12 @@ export async function setResultadoBatalla(id: string, estadisticas: Estadisticas
   const batallaDoc = await BatallaModel.get(id);
   const batalla: Batalla = batallaDoc.toJSON() as any;
 
-  if ("academia" != batalla.tipo) {
+  if ("academia" !== batalla.tipo) {
     await asignarResultados(batalla, resultado);
     await asignarMuertes(estadisticas.muertes);
-
-  } else if ("academia" == batalla.tipo) {
-    const local = JSON.parse(batalla.alinLoc)
-    const visitante = JSON.parse(batalla.alinVis);
+  } else {
+    const local = batalla.alinLoc ? JSON.parse(batalla.alinLoc) : [];
+    const visitante = batalla.alinVis ? JSON.parse(batalla.alinVis) : [];
     await destapar(local, visitante);
     await asignarMuertes(estadisticas.muertes);
   }
@@ -488,17 +502,19 @@ export async function setResultadoBatalla(id: string, estadisticas: Estadisticas
 }
 
 export async function asignarResultados(batalla: Batalla, resultado: string) {
-  console.log("asignarResultados");
-
-  const arrayResultado = resultado.split("-");
+  const arrayResultado = (resultado || "0-0").split("-");
   const premio = Math.round(100 / (batalla.division || 1));
 
   const resultado1 = Number(arrayResultado[0]) || 0;
   const resultado2 = Number(arrayResultado[1]) || 0;
 
-  const localDoc = await UsuarioModel.get(batalla.eqLocId);
+  const [localDoc, visitanteDoc] = await Promise.all([
+    UsuarioModel.get(batalla.eqLocId),
+    UsuarioModel.get(batalla.eqVisId),
+  ]);
+  if (!localDoc || !visitanteDoc) return;
+
   const local: Usuario = localDoc.toJSON() as any;
-  const visitanteDoc = await UsuarioModel.get(batalla.eqVisId);
   const visitante: Usuario = visitanteDoc.toJSON() as any;
 
   let p1 = 0;
@@ -506,35 +522,36 @@ export async function asignarResultados(batalla: Batalla, resultado: string) {
 
   if (resultado1 > resultado2) {
     p1 = 1;
-    const oroLocal = local.oro || 0;
+    const oroLocal = Number(local.oro) || 0;
     await UsuarioModel.update({ id: local.id }, { oro: oroLocal + premio + 50 });
-    await setPremioBatalla(local.id, visitante.username, premio);
-
+    await setPremioBatalla(local.id, visitante.username || "rival", premio);
   } else if (resultado2 > resultado1) {
     p2 = 1;
-    const oroVisitante = visitante.oro || 0;
+    const oroVisitante = Number(visitante.oro) || 0;
     await UsuarioModel.update({ id: visitante.id }, { oro: oroVisitante + premio + 50 });
-    await setPremioBatalla(visitante.id, local.username, premio);
+    await setPremioBatalla(visitante.id, local.username || "rival", premio);
   }
 
-  const puntosLocArr = (local.puntos || "0,0-0").split(",");
-  const puntosLoc = Number(puntosLocArr[0]) || 0;
-  const ratioLoc = (puntosLocArr[1] || "0-0").split("-");
-  const puntosLocNew = (puntosLoc + p1) + "," + ((Number(ratioLoc[0]) || 0) + resultado1) + "-" + ((Number(ratioLoc[1]) || 0) + resultado2);
-  await UsuarioModel.update({ id: local.id }, { puntos: puntosLocNew });
+  if (batalla.tipo === "liga") {
+    const puntosLocArr = (local.puntos || "0,0-0").split(",");
+    const puntosLoc = Number(puntosLocArr[0]) || 0;
+    const ratioLoc = (puntosLocArr[1] || "0-0").split("-");
+    const puntosLocNew = (puntosLoc + p1) + "," + ((Number(ratioLoc[0]) || 0) + resultado1) + "-" + ((Number(ratioLoc[1]) || 0) + resultado2);
+    await UsuarioModel.update({ id: local.id }, { puntos: puntosLocNew });
 
-  const puntosVisArr = (visitante.puntos || "0,0-0").split(",");
-  const puntosVis = Number(puntosVisArr[0]) || 0;
-  const ratioVis = (puntosVisArr[1] || "0-0").split("-");
-  const puntosVisNew = (puntosVis + p2) + "," + ((Number(ratioVis[0]) || 0) + resultado2) + "-" + ((Number(ratioVis[1]) || 0) + resultado1);
-  await UsuarioModel.update({ id: visitante.id }, { puntos: puntosVisNew });
+    const puntosVisArr = (visitante.puntos || "0,0-0").split(",");
+    const puntosVis = Number(puntosVisArr[0]) || 0;
+    const ratioVis = (puntosVisArr[1] || "0-0").split("-");
+    const puntosVisNew = (puntosVis + p2) + "," + ((Number(ratioVis[0]) || 0) + resultado2) + "-" + ((Number(ratioVis[1]) || 0) + resultado1);
+    await UsuarioModel.update({ id: visitante.id }, { puntos: puntosVisNew });
+  }
 }
 
 /** Rebuilds league standings (`puntos` and `posicion`) from calculated league battles. */
 export async function recalcularPuntosDivision(division: number): Promise<void> {
   const [usuarios, batallas] = await Promise.all([
     getUsuariosDivision(division),
-    BatallaModel.scan({ division, tipo: "liga" }).exec() as Promise<any[]>,
+    BatallaModel.scan({ division, tipo: "liga" }).all().exec() as Promise<any[]>,
   ]);
 
   const stats = new Map<string, { puntos: number; bajas: number; muertes: number }>();

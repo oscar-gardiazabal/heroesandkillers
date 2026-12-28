@@ -209,8 +209,6 @@ const usersStore = new Vue({
       return false;
     },
     async loginWeb(driver: string): Promise<boolean> {
-      const reset = this.reset;
-
       driver = driver || "google";
       if (isNativeApp()) {
         const nativeUrl = API_URL + "/auth/" + driver + "?platform=app";
@@ -221,23 +219,15 @@ const usersStore = new Vue({
       const location = _window.location;
       if (!location) return false;
 
+      initWebAuthListeners();
+
       const origin = location.origin || "";
       const url = API_URL + "/auth/" + driver + (origin ? "?origin=" + encodeURIComponent(origin) : "");
 
-      window.open(url);
-
-      window.addEventListener('message', function (e) {
-        const data = e.data;
-        if ("access_token" == data.action) {
-          const accessToken = data.token;
-          const Authorization = "Bearer " + accessToken;
-
-          axios.defaults.headers.Authorization = Authorization;
-          reset(Authorization);
-
-          persistent.setItem("Authorization", Authorization);
-        }
-      });
+      const popup = window.open(url, "hk_oauth_popup");
+      if (!popup) {
+        location.href = url;
+      }
 
       return true;
     },
@@ -303,6 +293,75 @@ import("@/assets/js/debug").then(function (imported) {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+let webAuthListenersRegistered = false;
+
+function isTrustedSameOriginEvent(event: MessageEvent): boolean {
+  if (!process.client || typeof window === "undefined") return false;
+  try {
+    const g = window as any;
+    if ("Origin" in g && g.Origin && typeof g.Origin.from === "function") {
+      let senderOrigin;
+      try {
+        senderOrigin = g.Origin.from(event);
+      } catch (_) {
+        senderOrigin = g.Origin.from(event.origin);
+      }
+      return Boolean(senderOrigin && senderOrigin.isSameOrigin(g.Origin.from(window.location.href)));
+    }
+    const candidateUrl = new URL(String(event.origin || ""));
+    const trustedUrl = new URL(window.location.href);
+    return candidateUrl.origin !== "null" && candidateUrl.origin === trustedUrl.origin;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function applyIncomingAuthToken(accessToken: string): Promise<void> {
+  if (!accessToken || typeof accessToken !== "string") return;
+  const Authorization = accessToken.startsWith("Bearer ") ? accessToken : "Bearer " + accessToken;
+  axios.defaults.headers.Authorization = Authorization;
+  if (axios.defaults.headers.common) {
+    axios.defaults.headers.common.Authorization = Authorization;
+  }
+  await persistent.setItem("Authorization", Authorization);
+  await usersStore.reset(Authorization);
+}
+
+function initWebAuthListeners(): void {
+  if (webAuthListenersRegistered || !process.client || typeof window === "undefined") return;
+  webAuthListenersRegistered = true;
+
+  window.addEventListener("message", (e: MessageEvent) => {
+    if (!isTrustedSameOriginEvent(e)) return;
+    const data = e.data;
+    if (data && data.action === "access_token" && typeof data.token === "string") {
+      applyIncomingAuthToken(data.token);
+    }
+  });
+
+  window.addEventListener("storage", (e: StorageEvent) => {
+    if (e.key === "Authorization" && e.newValue) {
+      applyIncomingAuthToken(e.newValue);
+    }
+  });
+
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      const bc = new BroadcastChannel("hk_auth");
+      bc.onmessage = (e: MessageEvent) => {
+        const data = e && e.data;
+        if (data && data.action === "access_token" && typeof data.token === "string") {
+          applyIncomingAuthToken(data.token);
+        }
+      };
+    } catch (_) {}
+  }
+}
+
+if (process.client) {
+  initWebAuthListeners();
+}
 
 async function getAuthorization(driver?: string | null, accessToken?: string | null): Promise<string> {
   driver = driver || await persistent.getItem("login_driver");

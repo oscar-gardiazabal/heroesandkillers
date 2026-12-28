@@ -87,6 +87,16 @@ export default Vue.extend({
       return isIOSNative();
     },
   },
+  mounted() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("hk:browser-finished", this.onBrowserFinished);
+    }
+  },
+  beforeDestroy() {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("hk:browser-finished", this.onBrowserFinished);
+    }
+  },
   watch: {
     "loginDialog.model"(open: boolean): void {
       if (!open) {
@@ -94,8 +104,16 @@ export default Vue.extend({
         this.errorMsg = "";
       }
     },
+    me(val: any): void {
+      if (val && val.id) {
+        this.loading = false;
+      }
+    },
   },
   methods: {
+    onBrowserFinished(): void {
+      this.loading = false;
+    },
     hideLoginDialog(): void {
       usersStore.loginDialog.model = false;
     },

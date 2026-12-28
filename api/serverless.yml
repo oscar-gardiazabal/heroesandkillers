@@ -18,6 +18,7 @@ provider:
     APP_URL: https://heroesandkillers.pages.dev
     JWT_SECRET: ${env:JWT_SECRET}
     GOOGLE_CLIENT_SECRET: ${env:GOOGLE_CLIENT_SECRET}
+    APPLE_CLIENT_IDS: ${env:APPLE_CLIENT_IDS, 'com.heroesandkillers.app,com.heroesandkillers.web'}
   iamRoleStatements:
     - Effect: Allow
       Action:
@@ -29,6 +30,11 @@ provider:
 package:
   excludeDevDependencies: true
   exclude:
+    - .env
+    - .env.*
+    - .aws_api_url
+    - deploy-aws.js
+    - docker-compose.yml
     - src/**
     - .serverless/**
     - .serverless_plugins/**

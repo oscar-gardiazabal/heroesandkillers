@@ -27,7 +27,7 @@ console.error = async function (rawError?: any, optionalParams?: any) {
   // IGNORED CONSOLE ERRORS
   const ignores = ["Navigation cancelled", "ChunkLoadError", "Loading chunk"];
   for (const ignore of ignores) {
-    if ("string" == err.message && err.message.includes(ignore)) {
+    if ("string" == typeof err.message && err.message.includes(ignore)) {
       return;
     }
   }
@@ -166,15 +166,18 @@ export function swErrorCheck(error: any, optionalParams?): boolean {
 }
 
 export function swalNetworkError(): void {
-  if (!i18n) {
-    swal("No connection error");
-    report("swalNetworkError !i18n");
+  if (!i18n || typeof (i18n as any).t !== "function") {
+    swal(
+      "Sin conexión",
+      "No se ha podido conectar con el servidor. Revisa tu conexión e inténtalo nuevamente.",
+      "warning"
+    );
     return;
   }
 
   swal(
-    i18n.t("error_no_connection") || "No hay conexión",
-    i18n.t("error_no_connection_msg") ||
+    (i18n as any).t("error_no_connection") || "No hay conexión",
+    (i18n as any).t("error_no_connection_msg") ||
     `No se ha podido conectar con nuestro servidor,
       porfavor revisa tu conexión o prueba nuevamente.`,
     "warning"

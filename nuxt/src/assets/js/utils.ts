@@ -196,10 +196,14 @@ export function markdown(txt: string): string {
 if (process.client) {
   const w = (window as any);
   w.linkifyOpen = async function (url: string) {
-    w.analytics.track('outbound', { url }, null, function () {
-      w.open(url, '_system');
-    });
-  }
+    if (w.analytics && typeof w.analytics.track === "function") {
+      w.analytics.track('outbound', { url }, null, function () {
+        w.open(url, '_system');
+      });
+    } else {
+      w.open(url, '_blank', 'noopener');
+    }
+  };
 }
 
 // https://stackoverflow.com/questions/49634850/javascript-convert-plain-text-links-to-clickable-links
@@ -585,16 +589,26 @@ export function localeMatch(locale: string): RegExpMatchArray | undefined {
 
 export function isProduction(): boolean {
   const location = _window.location;
-
   const host = location && location.host;
+
   if (host) {
-    if ((!host.includes("heroesandkillers.com"))
-      || 0 === host.indexOf("dev.")
-      || 0 === host.indexOf("v2.")
-      || 0 === host.indexOf("beta.")) {
+    if (
+      0 === host.indexOf("dev.") ||
+      0 === host.indexOf("v2.") ||
+      0 === host.indexOf("beta.") ||
+      host.includes("hak.abc") ||
+      host.includes("hak.localhost") ||
+      host.includes("localhost:3000")
+    ) {
       return false;
+    }
+    if (
+      host.includes("heroesandkillers.com") ||
+      host.includes("heroesandkillers.pages.dev")
+    ) {
+      return true;
     }
   }
 
-  return true;
+  return process.env.NODE_ENV === "production";
 } 

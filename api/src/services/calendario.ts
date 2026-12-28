@@ -1,6 +1,6 @@
 import { Batalla } from "@/models/batalla";
 
-import { getUsuario } from "@/services/usuario";
+import { getUsuario, copaLiga } from "@/services/usuario";
 
 import {
   crearBatallasCalendario,
@@ -10,45 +10,36 @@ import {
 } from "@/services/batalla";
 
 export async function getCalendario(usuarioId: string): Promise<Batalla[]> {
-  console.log("calendario getCalendario", usuarioId);
-
   const yo = await getUsuario(usuarioId);
-  if (!yo) throw "!yo";
-
-  const calendario = await getBatallasUsuario(yo.division, yo.id);
-
-  // for (const batalla of calendario) {
-  //   delete batalla.eqLocId;
-  //   delete batalla.eqVisId;
-  //   delete batalla.division;
-  //   batalla.res2 = "";
-  //   batalla.res3 = "";
-  //   // batalla.res = "";
-  // }
-
-  return calendario;
+  if (!yo) return [];
+  return await getBatallasUsuario(yo.division, yo.id);
 }
 
 export async function getCalendarioDivision(div: number): Promise<Batalla[] | undefined> {
-  console.log("calendario getCalendarioDivision", div)
   const now = Math.floor(Date.now() / 1000);
-
   const calendario = await cargarCalendario(div);
 
-  const pendientes = calendario.filter(b => b.fecha > now);
+  if (!calendario.length) {
+    const created = await crearBatallasCalendario(div, false);
+    if (!created) return [];
+    return await cargarCalendario(div);
+  }
 
-  if (!pendientes.length) {
-    console.log("no hay batallas pendientes por calcular");
+  const futuras = calendario.filter((b) => Number(b.fecha || 0) > now);
+  const sinCalcular = calendario.filter((b) => !b.calculos);
 
-    const repesca = calendario.filter(b => "repesca" == b.tipo);
-
-    // if need repesca
-    if (!repesca.length && calendario.length) {
-      await crearBatallasRepesca(div);
-      return await cargarCalendario(div);
+  // Never discard an active season while any battle is still future or awaiting calculation.
+  if (!futuras.length && !sinCalcular.length) {
+    const repesca = calendario.filter((b) => "repesca" === b.tipo);
+    if (!repesca.length) {
+      await copaLiga(div);
+      const createdRepesca = await crearBatallasRepesca(div);
+      if (createdRepesca) {
+        return await cargarCalendario(div);
+      }
     }
 
-    const created = await crearBatallasCalendario(div);
+    const created = await crearBatallasCalendario(div, true);
     if (!created) return [];
     return await cargarCalendario(div);
   }
@@ -57,39 +48,5 @@ export async function getCalendarioDivision(div: number): Promise<Batalla[] | un
 }
 
 export async function cargarCalendario(div: number): Promise<Batalla[]> {
-  console.log("calendario cargarCalendario", div);
-
-  let pendientes = false;
-  let repesca = false;
-  let batallas = false;
-
-  const calendario = await getBatallasDivision(div);
-
-  console.log("calendario.length = " + calendario.length);
-  for (const batalla of calendario) {
-
-    // delete batalla.eqLocId;
-    // delete batalla.eqVisId;
-    // batalla.alinLoc = "";
-    // batalla.alinVis = "";
-    // batalla.res2 = "";
-    // batalla.res3 = "";
-
-    // delete batalla.res; //prueba
-
-    if (!pendientes && !batalla.calculos) {
-      console.log("pendientes = true");
-      pendientes = true;
-    }
-
-    if (!repesca && "repesca" == batalla.tipo) {
-      console.log("repesca = true");
-      repesca = true;
-    }
-
-    batallas = true;
-  }
-
-  console.log("batallas", batallas)
-  return calendario;
+  return await getBatallasDivision(div);
 }

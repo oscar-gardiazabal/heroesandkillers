@@ -5,6 +5,8 @@ import { getCalendarioDivision } from "@/services/calendario";
 import {
   setResultadoBatalla,
   recalcularPuntosDivision,
+  claimBattleForCalculation,
+  releaseBattleCalculationLock,
 } from "@/services/batalla";
 import { calcularBatalla1 } from "@/services/batallaCalculo";
 import { guardarEquipo, comprobarEntreno } from "@/services/criaturas";
@@ -19,6 +21,7 @@ let timerHandle: NodeJS.Timeout | null = null;
 async function processDueBattles(): Promise<number> {
   const divisionsRaw = ((await DivisionModel.scan()
     .attributes(["division"])
+    .all()
     .exec()) || []) as any[];
 
   const divisionIds = Array.from(
@@ -37,8 +40,8 @@ async function processDueBattles(): Promise<number> {
       const dueRaw = ((await BatallaModel.scan({
         calculos: 0,
         division,
-        fecha: { lt: nowSec },
-      }).exec()) || []) as any[];
+        fecha: { le: nowSec },
+      }).all().exec()) || []) as any[];
 
       const due = dueRaw
         .map((b) => (typeof b.toJSON === "function" ? b.toJSON() : b) as Batalla)
@@ -48,24 +51,32 @@ async function processDueBattles(): Promise<number> {
 
       let calculatedLeagueInDiv = false;
       for (const batalla of due) {
-        if (!batalla.alinLoc) {
-          const alinLoc = await guardarEquipo(batalla.eqLocId, batalla.tipo as any);
-          batalla.alinLoc = JSON.stringify(alinLoc);
-        }
-        if (!batalla.alinVis) {
-          const alinVis = await guardarEquipo(batalla.eqVisId, batalla.tipo as any);
-          batalla.alinVis = JSON.stringify(alinVis);
-        }
-        const result = await calcularBatalla1(batalla);
-        await setResultadoBatalla(
-          batalla.id,
-          result,
-          batalla.alinLoc,
-          batalla.alinVis
-        );
-        totalCalculated++;
-        if (batalla.tipo === "liga") {
-          calculatedLeagueInDiv = true;
+        const claimed = await claimBattleForCalculation(batalla.id);
+        if (!claimed) continue;
+
+        try {
+          if (!batalla.alinLoc) {
+            const alinLoc = await guardarEquipo(batalla.eqLocId, batalla.tipo);
+            batalla.alinLoc = JSON.stringify(alinLoc);
+          }
+          if (!batalla.alinVis) {
+            const alinVis = await guardarEquipo(batalla.eqVisId, batalla.tipo);
+            batalla.alinVis = JSON.stringify(alinVis);
+          }
+          const result = await calcularBatalla1(batalla);
+          await setResultadoBatalla(
+            batalla.id,
+            result,
+            batalla.alinLoc,
+            batalla.alinVis
+          );
+          totalCalculated++;
+          if (batalla.tipo === "liga") {
+            calculatedLeagueInDiv = true;
+          }
+        } catch (battleErr) {
+          await releaseBattleCalculationLock(batalla.id);
+          throw battleErr;
         }
       }
 

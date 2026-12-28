@@ -1,15 +1,31 @@
+import * as dynamoose from 'dynamoose';
 import express from 'express';
 
 import TraspasoModel from '@/models/traspaso';
 import CriaturaModel from '@/models/criatura';
 import UsuarioModel from '@/models/usuario';
 import { ensureUsuarioId } from '@/services/usuario';
-import { seedMazmorras, formatMazmorraItem } from '@/services/traspasos';
+import {
+  seedMazmorras,
+  formatMazmorraItem,
+  AUCTION_TTL_MS,
+  resolveExpiredAuctionsAndRestock,
+} from '@/services/traspasos';
 
 const router = express.Router();
 
 router.get('/', async function (req, res) {
-  let traspasos: any[] = await TraspasoModel.scan().exec() as any[];
+  let traspasos: any[] = ((await TraspasoModel.scan().all().exec()) || []) as any[];
+
+  const nowMs = Date.now();
+  const hasExpired = traspasos.some((t: any) => {
+    const ts = t && t.createdAt ? new Date(t.createdAt).getTime() : 0;
+    return ts > 0 && nowMs - ts >= AUCTION_TTL_MS;
+  });
+  if (hasExpired) {
+    await resolveExpiredAuctionsAndRestock();
+    traspasos = ((await TraspasoModel.scan().all().exec()) || []) as any[];
+  }
 
   if (!traspasos || !traspasos.length) {
     const seeded = await seedMazmorras(10);
@@ -48,9 +64,10 @@ router.post('/pujar/:traspasoId', async function (req, res) {
 
   const usuarioId = await ensureUsuarioId(user);
   const traspasoId = req.params.traspasoId;
-  const oferta = Math.round(Number(req.body.oferta));
+  const body = req.body || {};
+  const oferta = Math.round(Number(body.oferta));
 
-  if (!oferta || oferta <= 0) {
+  if (!Number.isFinite(oferta) || oferta <= 0) {
     return res.status(400).send("Oferta inválida");
   }
 
@@ -60,34 +77,91 @@ router.post('/pujar/:traspasoId', async function (req, res) {
   }
   const traspaso = traspasoDoc.toJSON() as any;
 
+  const createdAtMs = traspaso.createdAt ? new Date(traspaso.createdAt).getTime() : 0;
+  if (createdAtMs > 0 && Date.now() - createdAtMs >= AUCTION_TTL_MS) {
+    return res.status(400).send("La subasta ha finalizado");
+  }
+
   if (traspaso.vendedor === usuarioId) {
     return res.status(400).send("No puedes pujar por tu propia criatura");
   }
 
-  const basePrecio = Number(traspaso.pujaMax || traspaso.precio || 50);
-  const pujaMinima = traspaso.pujaMax ? Math.ceil(basePrecio * 1.02) : basePrecio;
+  const prevMax = Number(traspaso.pujaMax || 0);
+  const prevBuyer = typeof traspaso.comprador === "string" ? traspaso.comprador : "";
+  const prevEscrowed = Number(traspaso.escrowed || 0) === 1;
+
+  const basePrecio = Number(prevMax || traspaso.precio || 50);
+  const pujaMinima = prevMax > 0 ? Math.ceil(basePrecio * 1.02) : basePrecio;
   if (oferta < pujaMinima) {
     return res.status(400).send("La puja mínima es " + pujaMinima);
   }
 
+  const costToBidder = prevBuyer === usuarioId && prevEscrowed ? oferta - prevMax : oferta;
+
   const usuarioDoc = await UsuarioModel.get(usuarioId);
   const usuario = usuarioDoc && (usuarioDoc.toJSON() as any);
-  if (!usuario || (usuario.oro || 0) < oferta) {
+  const currentOro = Number((usuario && usuario.oro) || 0);
+  if (!usuario || currentOro < costToBidder) {
+    return res.status(400).send("No tienes suficiente oro");
+  }
+
+  const nuevoOro = currentOro - costToBidder;
+  try {
+    await UsuarioModel.update(
+      { id: usuarioId },
+      { oro: nuevoOro },
+      { condition: new dynamoose.Condition().where("oro").ge(costToBidder) } as any
+    );
+  } catch (_) {
     return res.status(400).send("No tienes suficiente oro");
   }
 
   const pujas = (traspaso.pujas || "") + usuarioId + "," + oferta + ";";
-  const updated = await TraspasoModel.update(
-    { id: traspasoId },
-    {
-      comprador: usuarioId,
-      pujaMax: oferta,
-      precio: oferta,
-      pujas
+  let updated;
+  try {
+    updated = await TraspasoModel.update(
+      { id: traspasoId },
+      {
+        comprador: usuarioId,
+        pujaMax: oferta,
+        precio: oferta,
+        pujas,
+        escrowed: 1,
+      },
+      { condition: new dynamoose.Condition().where("pujaMax").eq(prevMax) } as any
+    );
+  } catch (_) {
+    // Lost concurrent bid race: refund escrowed delta immediately.
+    const latestBidderDoc = await UsuarioModel.get(usuarioId);
+    const latestBidder = latestBidderDoc && (latestBidderDoc.toJSON() as any);
+    if (latestBidder) {
+      await UsuarioModel.update(
+        { id: usuarioId },
+        { oro: (Number(latestBidder.oro) || 0) + costToBidder }
+      );
     }
-  );
+    return res.status(409).send("Otro jugador acaba de superar esa puja");
+  }
 
-  res.send(updated ? updated.toJSON() : { id: traspasoId, comprador: usuarioId, pujaMax: oferta, precio: oferta, pujas });
+  if (prevBuyer && prevBuyer !== usuarioId && prevMax > 0 && prevEscrowed) {
+    try {
+      const prevBuyerDoc = await UsuarioModel.get(prevBuyer);
+      const prevBuyerData = prevBuyerDoc && (prevBuyerDoc.toJSON() as any);
+      if (prevBuyerData) {
+        await UsuarioModel.update(
+          { id: prevBuyer },
+          { oro: (Number(prevBuyerData.oro) || 0) + prevMax }
+        );
+      }
+    } catch (refundErr) {
+      console.error("Error refunding outbid user", prevBuyer, refundErr);
+    }
+  }
+
+  const payload = updated
+    ? updated.toJSON()
+    : { id: traspasoId, comprador: usuarioId, pujaMax: oferta, precio: oferta, pujas, escrowed: 1 };
+  res.send(Object.assign({}, payload, { oroRestante: nuevoOro }));
 });
 
 export default router;

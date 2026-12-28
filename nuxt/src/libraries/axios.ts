@@ -3,7 +3,6 @@ import axios, { AxiosResponse } from "axios";
 import _window from "@/libraries/window";
 import Vue from "@/libraries/vue";
 import swal from "@/libraries/sweetalert";
-import { i18n } from "@/plugins/i18n";
 import { router } from "@/plugins/router";
 
 import { API_URL, timeout, stringify } from "@/assets/js/utils";
@@ -12,6 +11,7 @@ import { BROKEN_STORAGE, persistent } from "@/assets/js/storage";
 import { error } from "@/assets/js/exceptions";
 
 import usersStore from "@/store/users";
+import localesStore from "@/store/locales";
 
 // AXIOS INSTANCE
 const axiosInstance = axios.create();
@@ -81,19 +81,14 @@ axiosInstance.interceptors.response.use(function (response) {
   const data = response ? response.data : null;
   const status = response ? Number(response.status) : null;
   const statusText = response ? response.statusText : null;
-  let msg = data || message || statusText;
+  let msg: any = (data && typeof data === "object" && data.error) ? data.error : (data || message || statusText || "");
 
   // HTML ERROR
-  if (msg[0] === "<" && msg.length > 100) {
-
-    // IGNORE APACHE 404 ERROR
+  if (typeof msg === "string" && msg[0] === "<" && msg.length > 100) {
     if (404 == status) {
       return;
-      // throw error;
     }
   }
-
-  console.log("axiosError", msg, axiosError);
 
   if (!process.client) return;
 
@@ -104,19 +99,14 @@ axiosInstance.interceptors.response.use(function (response) {
   const timeoutError = lowerData.includes("connection lost") || lowerData.includes("too many requests");
   const retryError = networkError || unknownError || timeoutError;
 
-  // IF NOT 
   const getRequest = config && "string" == typeof config.method && ("get" == config.method.toLowerCase() || "options" == config.method.toLowerCase());
-  console.log("axios response error", msg, getRequest, axiosError, config);
 
   if (retryError && getRequest) {
-    // https://github.com/axios/axios/issues/934
-    if (config._retry) {
-      await timeout(5000);
+    config._retryCount = (config._retryCount || 0) + 1;
+    if (config._retryCount <= 1) {
+      await timeout(1200);
+      return axiosInstance.request(config);
     }
-
-    config._retry = true;
-    console.log("retryError requesting again.. (" + configUrl + ")", config);
-    return axiosInstance.request(config);
   }
 
   if (!configUrl) {
@@ -163,19 +153,24 @@ axiosInstance.interceptors.response.use(function (response) {
 });
 
 function error401(request: string) {
-  console.log("error401 request", request, request.endsWith("users/me"));
-  if (!request.endsWith("users/me")) {
-    usersStore.login();
+  if (request.endsWith("users/me")) {
+    delete axiosInstance.defaults.headers.Authorization;
+    if (axiosInstance.defaults.headers.common) {
+      delete axiosInstance.defaults.headers.common.Authorization;
+    }
+    persistent.removeItem("Authorization");
+    return;
   }
+  usersStore.login();
 }
 
 async function error403() {
-  console.log("403");
-
+  const isEn = localesStore.currentLang === "en";
   const ok = await swal({
-    title: "" + i18n.t("axios_error_403_title") || "error 403",
-    text: "" + i18n.t("axios_error_403_text")
-      || "Parece que no tienes permisos para visualizar esta página. Quieres loguearte con otro usuario?",
+    title: isEn ? "Access denied (403)" : "Acceso denegado (403)",
+    text: isEn
+      ? "You do not have permission to access this resource. Sign in with another account?"
+      : "No tienes permisos para acceder a este recurso. ¿Quieres iniciar sesión con otra cuenta?",
     buttons: [true, true]
   });
 

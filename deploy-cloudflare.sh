@@ -13,17 +13,16 @@ if ! npx --yes wrangler whoami 2>&1 | grep -qi "You are logged in with"; then
   exit 2
 fi
 
-if ! docker ps --format '{{.Names}}' | grep -qx 'api-api.hak.abc-1'; then
-  echo "==> Arrancando contenedor API (api-api.hak.abc-1)..."
-  docker start api-api.hak.abc-1 >/dev/null
-  sleep 6
-fi
-
 API_URL="${CF_API_URL:-}"
 if [[ -z "$API_URL" ]] && [[ -f "${SCRIPT_DIR}/api/.aws_api_url" ]]; then
   API_URL="$(tr -d ' \t\r\n' < "${SCRIPT_DIR}/api/.aws_api_url")"
 fi
 if [[ -z "$API_URL" ]]; then
+  if ! docker ps --format '{{.Names}}' | grep -qx 'api-api.hak.abc-1'; then
+    echo "==> Arrancando contenedor API (api-api.hak.abc-1)..."
+    docker start api-api.hak.abc-1 >/dev/null
+    sleep 6
+  fi
   if docker ps --format '{{.Names}}' | grep -qx 'cloudflared-hak-api'; then
     API_URL="$(docker logs cloudflared-hak-api 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -n 1 || true)"
   fi
@@ -44,8 +43,14 @@ if [[ -z "$API_URL" ]]; then
 fi
 
 if [[ -z "$API_URL" ]]; then
-  echo "ERROR: No se pudo obtener la URL publica del tunel cloudflared." >&2
+  echo "ERROR: No se pudo obtener la URL publica de la API." >&2
   exit 1
+fi
+
+if ! docker ps --format '{{.Names}}' | grep -qx 'nuxt-hak.abc-1'; then
+  echo "==> Arrancando contenedor Nuxt (nuxt-hak.abc-1)..."
+  docker start nuxt-hak.abc-1 >/dev/null
+  sleep 4
 fi
 
 echo "==> Generando build estatico Nuxt (APP_URL=${SITE_URL}, API_URL=${API_URL})..."
@@ -54,9 +59,7 @@ docker exec \
   -e NUXT_BUILD_DIR=.nuxt-prod \
   -e APP_URL="$SITE_URL" \
   -e API_URL="$API_URL" \
-  nuxt-hak.abc-1 ./node_modules/.bin/nuxt generate
-
-rm -f nuxt/dist/404.html
+  nuxt-hak.abc-1 sh -c "./node_modules/.bin/nuxt generate && rm -f dist/404.html"
 
 echo "==> Desplegando en Cloudflare Pages (${PROJECT_NAME})..."
 CI=true npx --yes wrangler pages project create "$PROJECT_NAME" --production-branch=main --force </dev/null >/dev/null 2>&1 || true

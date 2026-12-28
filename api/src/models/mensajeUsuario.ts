@@ -30,12 +30,16 @@ const schema = {
   leido: {
     type: Number,
     index: { global: true },
+    default: 0,
   },
 }
 
 export default dynamoose.model("hak_mensajeUsuario", new dynamoose.Schema(schema, { timestamps: true }), {
-  // update: true,
-  // create: true,
+  create: process.env.NODE_ENV !== "production",
+  waitForActive: {
+    enabled: false,
+    check: { timeout: 180000, frequency: 1000 },
+  },
 });
 
 export type MensajeUsuario = SchemaType<typeof schema>;

@@ -54,7 +54,7 @@ workflows:
             end
             proj.save
           '
-          xcode-project use-profiles
+          xcode-project use-profiles --project mobile/ios/App/App.xcodeproj
       - name: Build IPA for App Store Connect
         script: |
           set -e

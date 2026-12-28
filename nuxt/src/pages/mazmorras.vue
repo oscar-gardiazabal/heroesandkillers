@@ -208,6 +208,7 @@ import CriaturaIconos from "@/components/CriaturaIconos.vue";
 
 import { API_URL } from "@/assets/js/utils";
 import { getEdad, getMedia, setNivel, getNombre } from "@/assets/js/common";
+import perfilStore from "@/store/perfil";
 
 import { Criatura } from "../../../api/src/models/criatura";
 
@@ -284,6 +285,9 @@ export default Vue.extend({
   mounted() {
     this.cargarMazmorras();
   },
+  activated() {
+    this.cargarMazmorras();
+  },
   methods: {
     getEdad,
     getMedia,
@@ -319,7 +323,7 @@ export default Vue.extend({
       const oferta = Number(this.pujasInput[item.traspasoId] || this.getPujaMinima(item));
       const min = this.getPujaMinima(item);
       if (oferta < min) {
-        swal("La puja mínima es " + min);
+        swal(this.$t("dungeons.minBidError", { min }));
         return;
       }
 
@@ -334,7 +338,16 @@ export default Vue.extend({
           item.pujaMax = response.data.pujaMax;
           item.comprador = response.data.comprador;
           Vue.set(this.pujasInput, item.traspasoId, this.getPujaMinima(item));
-          swal("Puja realizada", "Tu oferta de " + oferta + " ha sido registrada.", "success");
+          if (perfilStore.perfil && typeof response.data.oroRestante === "number") {
+            Vue.set(perfilStore.perfil, "oro", response.data.oroRestante);
+          } else {
+            perfilStore.refreshPerfil();
+          }
+          swal(
+            this.$t("dungeons.bidSuccessTitle"),
+            this.$t("dungeons.bidSuccessText", { bid: oferta }),
+            "success"
+          );
         }
       } finally {
         this.pujandoId = "";

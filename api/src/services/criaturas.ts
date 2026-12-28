@@ -11,12 +11,58 @@ const raza = ["humano", "goblin", "muerto"];
 const mutacion = ["alas", "puas", "ojos", "cuernos", "escamas", "marca"];
 const elemento = ["fuego", "rayo", "hielo", "veneno", "piedra", "naturaleza"];
 
+export const VALID_CLASES = ["barbaro", "arquero", "mago", "shinobi", "healer", "paladin"];
+export const VALID_ACTITUDES = ["agresivo", "moderado", "cauto"];
+export const ENTRENO_KEYS = [
+  "fuerza",
+  "magia",
+  "agilidad",
+  "reflejos",
+  "constitucion",
+  "defensa",
+  "reaccion",
+] as const;
+export const DEFAULT_ENTRENO: Record<string, number> = {
+  fuerza: 2,
+  magia: 2,
+  agilidad: 2,
+  reflejos: 2,
+  constitucion: 2,
+  defensa: 2,
+  reaccion: 1,
+};
+
+export function sanitizeEntrenoObject(input: any): Record<string, number> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return Object.assign({}, DEFAULT_ENTRENO);
+  }
+  const out: Record<string, number> = {};
+  let sum = 0;
+  for (const k of ENTRENO_KEYS) {
+    const raw = Number(input[k]);
+    const val = Number.isFinite(raw) ? Math.max(0, Math.min(4, Math.round(raw))) : 0;
+    out[k] = val;
+    sum += val;
+  }
+  if (sum > 13) {
+    for (let idx = ENTRENO_KEYS.length - 1; idx >= 0 && sum > 13; idx--) {
+      const k = ENTRENO_KEYS[idx];
+      const reduce = Math.min(out[k], sum - 13);
+      out[k] -= reduce;
+      sum -= reduce;
+    }
+  }
+  return out;
+}
+
 export async function getEquipo(usuarioId: string) {
+  comprobarEntreno(String(usuarioId)).catch((err) =>
+    console.error("comprobarEntreno error", err)
+  );
+  const equipo = (await getCriaturasUsuario(usuarioId)) as any[];
 
-  comprobarEntreno(usuarioId);
-  const equipo = await getCriaturasUsuario(usuarioId) as any[];
-
-  for (const criatura of equipo) {
+  return equipo.map((raw) => {
+    const criatura = Object.assign({}, raw);
     delete criatura.usuario;
     delete criatura.fuerza;
     delete criatura.magia;
@@ -26,56 +72,53 @@ export async function getEquipo(usuarioId: string) {
     delete criatura.defensa;
     delete criatura.reaccion;
     delete criatura.xp;
-  }
-
-  return equipo;
+    return criatura;
+  });
 }
 
 export async function getCriaturasUsuario(usuarioId: string): Promise<Criatura[]> {
-  const criaturas = await CriaturaModel.query({ usuario: usuarioId }).exec();
-  return criaturas as any[];
+  const docs = ((await CriaturaModel.query({ usuario: usuarioId }).all().exec()) || []) as any[];
+  return docs
+    .map((c) => (typeof c.toJSON === "function" ? c.toJSON() : c))
+    .filter((c) => c && Number(c.esAcademia || 0) !== 1);
 }
 
-export async function comprobarEntreno(editorId) {
-  const date = new Date();
-  const time = date.getTime();
-  const dias = (time / 86400000);
+export async function comprobarEntreno(editorId: string) {
+  const dias = Date.now() / 86400000;
+  const tiempo = await loadTiempo("entreno");
+  const fechaEntreno = Number(tiempo.dia) || 0;
 
-  const tiempo = await loadTiempo("entreno")
-  const fechaEntreno = tiempo.dia;
+  if (fechaEntreno < dias - 7 && tiempo.estado !== "reservado") {
+    const editor = String(editorId || "system");
+    await TiempoModel.update(
+      { nombreId: "entreno" },
+      { estado: "reservado", editorId: editor }
+    );
 
-  if (fechaEntreno < dias - 7) {
-    if ("reservado" != tiempo.estado) {
-
-      tiempo.estado = "reservado";
-      tiempo.editorId = editorId;
-      await TiempoModel.update({ nombreId: "entreno" }, { estado: "reservado", editorId: String(editorId) });
-
-      await entrenar(editorId);
-
-      const hoy = new Date().getTime() / (24 * 60 * 60 * 1000);
+    try {
+      await entrenar(editor);
+      const hoy = Date.now() / 86400000;
       const dia = hoy + 2;
-
-      tiempo.estado = "";
-      tiempo.dia = dia;
       await TiempoModel.update({ nombreId: "entreno" }, { estado: "", dia });
+    } catch (err) {
+      await TiempoModel.update({ nombreId: "entreno" }, { estado: "" });
+      throw err;
     }
   }
 }
 
-export async function entrenar(editorId: number) {
+export async function entrenar(editorId: string) {
   const tiempo = await loadTiempo("entreno");
-
-  if (tiempo.editorId == editorId) {
+  if (String(tiempo.editorId) === String(editorId)) {
     await entreno();
-    //llenarMazmorras();
   }
 }
 
 export async function getEquipoAcademia(usuarioId: string) {
-  const equipoAcademia = await getAcademiaUsuario(usuarioId) as any[];
+  const equipoAcademia = (await getAcademiaUsuario(usuarioId)) as any[];
 
-  for (const criatura of equipoAcademia) {
+  return equipoAcademia.map((raw) => {
+    const criatura = Object.assign({}, raw);
     delete criatura.usuario;
     delete criatura.media;
     delete criatura.fuerza;
@@ -88,172 +131,197 @@ export async function getEquipoAcademia(usuarioId: string) {
     delete criatura.elemento;
     delete criatura.mutacion;
     delete criatura.evolucion;
-  }
-
-  return equipoAcademia;
+    return criatura;
+  });
 }
 
 export async function getAcademiaUsuario(usuarioId: string): Promise<Criatura[]> {
-
-  let lista = await CriaturaModel.query({ usuario: usuarioId }).exec();
+  const docs = ((await CriaturaModel.query({ usuario: usuarioId }).all().exec()) || []) as any[];
+  const lista = docs
+    .map((c) => (typeof c.toJSON === "function" ? c.toJSON() : c))
+    .filter((c) => c && Number(c.esAcademia || 0) === 1);
 
   if (lista.length < 10) {
-    const promises: any[] = [];
+    const promises: Promise<Criatura>[] = [];
     for (let i = 0; i < 10 - lista.length; i++) {
       promises.push(crearCriaturaAcademia(usuarioId));
     }
-
     const creadas = await Promise.all(promises);
-    return [...(lista as any[]), ...creadas] as any[];
+    return [...lista, ...creadas] as any[];
   }
 
   return lista as any[];
 }
 
-export async function guardarEquipo(usuarioId: string, tipo?: "academia") {
+export async function guardarEquipo(usuarioId: string, tipo?: string, persistStats = true) {
   const usuarioDoc = await UsuarioModel.get(usuarioId);
+  if (!usuarioDoc) return [];
   const usuario: Usuario = usuarioDoc.toJSON() as any;
 
-  let equipo = await CriaturaModel.query({ usuario: usuarioId }).exec() as any as Criatura[];
-  if (!equipo || !equipo.length) {
-    const createPromises: any[] = [];
-    for (let j = 0; j < 10; j++) {
-      createPromises.push(crearCriatura(usuarioId));
-    }
-    equipo = await Promise.all(createPromises) as any as Criatura[];
-  }
-  const rawAlin = tipo === "academia" && usuario.alinAcad ? usuario.alinAcad : usuario.alin;
+  const isAcademia = tipo === "academia";
+  let equipo = isAcademia
+    ? await getAcademiaUsuario(usuarioId)
+    : await getCriaturasUsuario(usuarioId);
 
+  if (!equipo || !equipo.length) {
+    const createPromises: Promise<Criatura>[] = [];
+    for (let j = 0; j < 10; j++) {
+      createPromises.push(
+        isAcademia ? crearCriaturaAcademia(usuarioId) : crearCriatura(usuarioId)
+      );
+    }
+    equipo = await Promise.all(createPromises);
+  }
+
+  const rawAlin = isAcademia ? usuario.alinAcad : usuario.alin;
   let alineacion: any[] = [];
 
-  if (rawAlin) {
+  if (rawAlin && typeof rawAlin === "string") {
     try {
       const parsed = JSON.parse(rawAlin);
       if (Array.isArray(parsed)) {
         alineacion = parsed;
       } else if (parsed && typeof parsed === "object") {
-        alineacion = Object.entries(parsed).map(([cid, cfg]: [string, any]) => ({
-          id: cid,
-          posicion: Number((cfg && cfg.x) || 0) * 5 + Number((cfg && cfg.y) || 0),
-          clase: (cfg && cfg.clase) || "barbaro",
-          actitud: (cfg && cfg.actitud) || "moderado",
-        }));
+        alineacion = Object.entries(parsed).map(([cid, cfg]: [string, any]) => {
+          const x = Math.max(0, Math.min(2, Math.floor(Number((cfg && cfg.x) || 0))));
+          const y = Math.max(0, Math.min(4, Math.floor(Number((cfg && cfg.y) || 0))));
+          return {
+            id: cid,
+            posicion: x * 5 + y,
+            clase: (cfg && cfg.clase) || "barbaro",
+            actitud: (cfg && cfg.actitud) || "moderado",
+          };
+        });
       }
-    } catch (e) { }
+    } catch (_) {}
   }
 
-  const ids: any[] = [];
-  const posiciones: any[] = [];
-
-  let id;
-  let posicion;
-  let actitud;
-  let clase;
-
-  const promises: any[] = [];
+  const ids: string[] = [];
+  const posiciones: number[] = [];
+  const promises: Promise<any>[] = [];
 
   for (let i = 0; i < alineacion.length && promises.length < 5; i++) {
-    id = alineacion[i].id;
-    if (!id || !equipo.some(c => c.id === id)) continue;
-    ids.push(id);
-    posicion = Number(alineacion[i].posicion) || 0;
-    posiciones.push(posicion);
-    clase = alineacion[i].clase || "barbaro";
-    actitud = alineacion[i].actitud || "moderado";
+    const entry = alineacion[i];
+    if (!entry || typeof entry !== "object") continue;
+    const id = typeof entry.id === "string" ? entry.id : "";
+    if (!id || ids.indexOf(id) !== -1 || !equipo.some((c) => c.id === id)) continue;
 
-    promises.push(criaturasBatalla(tipo, id, posicion, actitud, clase));
+    let rawPos = Math.floor(Number(entry.posicion));
+    if (!Number.isFinite(rawPos) || rawPos < 0 || rawPos > 14) {
+      rawPos = 0;
+    }
+    if (posiciones.indexOf(rawPos) !== -1) {
+      for (let candidatePos = 0; candidatePos < 15; candidatePos++) {
+        if (posiciones.indexOf(candidatePos) === -1) {
+          rawPos = candidatePos;
+          break;
+        }
+      }
+    }
+
+    const clase =
+      typeof entry.clase === "string" && VALID_CLASES.indexOf(entry.clase) !== -1
+        ? entry.clase
+        : "barbaro";
+    const actitud =
+      typeof entry.actitud === "string" && VALID_ACTITUDES.indexOf(entry.actitud) !== -1
+        ? entry.actitud
+        : "moderado";
+
+    ids.push(id);
+    posiciones.push(rawPos);
+    promises.push(criaturasBatalla(tipo, id, rawPos, actitud, clase, persistStats));
   }
 
   const criaturas = await Promise.all(promises);
 
-  // INICIO DE ASIGNACION ALINEACION AUTOMATICO
-  let idList: any[] = [];
-  let posicionList: any[] = [];
-
-  for (let i = 0; i < ids.length; i++) {
-    idList.push(ids[i]);
-  }
-  for (let i = 0; i < posiciones.length; i++) {
-    posicionList.push(posiciones[i]);
-  }
-
-  let contador;
-  let asignado;
-  let posicionVacia;
+  const idList: string[] = [...ids];
+  const posicionList: number[] = [...posiciones];
 
   while (criaturas.length < 5) {
-
-    asignado = false;
-    id = 0;
-    posicion = 0;
-
-    for (let j = 0; j < 15; j++) { //asignar posicion
-      posicionVacia = true;
-      for (let p = 0; p < posicionList.length; p++) {
-        if (posicionList[p] == j) {
-          posicionVacia = false;
-          p = posicionList.length;
-        }
-      }
-      if (posicionVacia) {
+    let posicion = 0;
+    for (let j = 0; j < 15; j++) {
+      if (posicionList.indexOf(j) === -1) {
         posicion = j;
         break;
       }
     }
 
-    contador = 0;
-    while (asignado == false && contador < equipo.length) {
-
-      id = equipo[contador].id;
-      asignado = true;
-
-      for (let num = 0; num < idList.length; num++) {
-        if (id == idList[num]) {
-          asignado = false;
-          break;
-        }
+    let chosenItem: Criatura | undefined;
+    for (let idx = 0; idx < equipo.length; idx++) {
+      if (idList.indexOf(equipo[idx].id) === -1) {
+        chosenItem = equipo[idx];
+        break;
       }
-      contador++;
     }
 
-    if (asignado) {
+    if (chosenItem) {
       posicionList.push(posicion);
-      idList.push(id);
-      let claseFuerte;
+      idList.push(chosenItem.id);
+      let claseFuerte = "barbaro";
       try {
-        const eqItem = equipo[contador - 1];
-        claseFuerte = eqItem && eqItem.clases && eqItem.clases.split(";")[0].split(":")[0];
-        if (!claseFuerte) {
-          claseFuerte = "barbaro";
+        const candidateClase =
+          chosenItem.clases && chosenItem.clases.split(";")[0].split(":")[0];
+        if (candidateClase && VALID_CLASES.indexOf(candidateClase) !== -1) {
+          claseFuerte = candidateClase;
         }
-      } catch (e) {
-        claseFuerte = "barbaro";
-      }
+      } catch (_) {}
 
-      const criatura = await criaturasBatalla(tipo, id, posicion, "moderado", claseFuerte)
-      criaturas.push(criatura);
+      const criatura = await criaturasBatalla(
+        tipo,
+        chosenItem.id,
+        posicion,
+        "moderado",
+        claseFuerte,
+        persistStats
+      );
+      if (criatura) {
+        criaturas.push(criatura);
+      }
     } else {
       break;
     }
   }
 
-  // for (const criatura of criaturas) {
-  //   delete criatura.usuario;
-  // }
-
   return criaturas;
 }
 
-export async function criaturasBatalla(tipo, id, posicion, actitud, clase) {
+export async function criaturasBatalla(
+  _tipo: any,
+  id: string,
+  posicion: number,
+  actitud: string,
+  clase: string,
+  persistStats = true
+) {
   const criaturaDoc: any = await CriaturaModel.get(id);
-  const criatura: any = criaturaDoc && typeof criaturaDoc.toJSON === "function" ? criaturaDoc.toJSON() : criaturaDoc;
+  if (!criaturaDoc) return null;
+  const criatura: any =
+    typeof criaturaDoc.toJSON === "function" ? criaturaDoc.toJSON() : Object.assign({}, criaturaDoc);
 
-  criatura.clases = xpClases(criatura.clases, clase);
-
-  criatura.xp = (criatura.xp || 0) + 0.3;
-  criatura.frescura = (criatura.frescura || 100) - 5;
-  criatura.batallas = (criatura.batallas || 0) + 1;
-  // update(criatura);
+  if (persistStats) {
+    criatura.clases = xpClases(criatura.clases || "", clase);
+    criatura.xp = (Number(criatura.xp) || 0) + 0.3;
+    const baseFrescura =
+      typeof criatura.frescura === "number" && Number.isFinite(criatura.frescura)
+        ? criatura.frescura
+        : 100;
+    criatura.frescura = Math.max(0, baseFrescura - 5);
+    criatura.batallas = (Number(criatura.batallas) || 0) + 1;
+    try {
+      await CriaturaModel.update(
+        { id: criatura.id },
+        {
+          clases: criatura.clases,
+          xp: criatura.xp,
+          frescura: criatura.frescura,
+          batallas: criatura.batallas,
+        }
+      );
+    } catch (err) {
+      console.warn("criaturasBatalla persist err", id, err);
+    }
+  }
 
   return convertir(criatura, posicion, actitud, clase);
 }
@@ -357,7 +425,7 @@ export function evol(criatura, evolucion: any[]) {
   evol.ma = criatura.magia;
   evol.ag = criatura.agilidad;
   evol.rf = criatura.reflejos;
-  evol.co = criatura.contitucion;
+  evol.co = criatura.constitucion;
   evol.df = criatura.defensa;
   evol.rc = criatura.reaccion;
   evol.fr = criatura.frescura;
@@ -404,62 +472,42 @@ export function nombre(num: number): string {
 }
 
 export function xpClases(clasesString: string, clase: string): string {
-
-  let clases: string[] = [];
-  let nuevasClases = "";
+  const entries: { cname: string; pct: number }[] = [];
   let nuevo = true;
 
-  if (clasesString != null && clasesString != "") {
-    clases = clasesString.split(";");
+  if (clasesString) {
+    const parts = clasesString
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      const [cname, rawVal] = part.split(":");
+      const pct = Number(rawVal);
+      if (!cname || !Number.isFinite(pct)) continue;
+      entries.push({ cname, pct });
+    }
 
-    //cambiar clases
-    for (let i = 0; i < clases.length; i++) {
-      const clasePorcentaje = clases[i].split(":")[0];
-      let porcentaje = Number(clases[i].split(":")[1]);
-
-      if (clase == clasePorcentaje) {
-        porcentaje = porcentaje + 10;
-        if (porcentaje > 100) {
-          porcentaje = 100;
-        }
+    const totalClasses = Math.max(1, entries.length);
+    for (const item of entries) {
+      if (item.cname === clase) {
+        item.pct = Math.min(100, Math.round((item.pct + 10) * 10) / 10);
         nuevo = false;
       } else {
-        porcentaje = porcentaje - 10 / clases.length;
-        if (porcentaje < 0) {
-          porcentaje = 0;
-        }
-      }
-
-      clases[i] = clasePorcentaje + ":" + porcentaje;
-    }
-  }
-
-  if (nuevo) {
-    clases.push(clase + ":10;")
-  } else {
-    //ordenar clases        
-    for (let i = 0; i < clases.length; i++) {
-      for (let j = 0; j < clases.length; j++) {
-        if (Number(clases[i].split(":")[1]) > Number(clases[j].split(":")[1])) {
-          const nexo = clases[i];
-          clases[i] = clases[j];
-          clases[j] = nexo;
-        }
+        item.pct = Math.max(0, Math.round((item.pct - 10 / totalClasses) * 10) / 10);
       }
     }
   }
 
-  //montar string
-  for (let i = 0; i < clases.length; i++) {
-    nuevasClases = nuevasClases + clases[i] + ";";
+  if (nuevo && clase) {
+    entries.push({ cname: clase, pct: 10 });
   }
 
-  return nuevasClases;
+  entries.sort((a, b) => b.pct - a.pct);
+  return entries.length ? entries.map((e) => `${e.cname}:${e.pct}`).join(";") + ";" : "";
 }
 
 export async function crearCriatura(usuarioId: string): Promise<Criatura> {
-
-  let criatura = randomCriatura({}, 15, 20, 5);
+  const criatura: any = randomCriatura({}, 15, 20, 5);
 
   if (Math.random() * 4 < 3) {
     delete criatura.elemento;
@@ -474,6 +522,7 @@ export async function crearCriatura(usuarioId: string): Promise<Criatura> {
   criatura.id = criatura.id || v4();
   criatura.precio = precio;
   criatura.usuario = usuarioId;
+  criatura.esAcademia = 0;
 
   const criaturaDoc = await CriaturaModel.create(criatura);
   const saved = criaturaDoc.toJSON() as Criatura;
@@ -481,14 +530,7 @@ export async function crearCriatura(usuarioId: string): Promise<Criatura> {
   return saved;
 }
 
-// export async function crearCriatura(date) {
-//   const criatura = crearCriaturaMazmorra();
-//   criatura.tiempoVenta = date;
-//   return await CriaturaModel.create(criatura);
-// }
-
 export async function crearCriaturaMazmorra() {
-
   let criatura: any = {};
   criatura = randomCriatura(criatura, 20, 20, 5);
 
@@ -499,20 +541,23 @@ export async function crearCriaturaMazmorra() {
     delete criatura.mutacion;
   }
 
-
-  let precio = await precioCriatura(criatura) * 0.8;
+  let precio = Math.round((await precioCriatura(criatura)) * 0.8);
   if (precio < 50) precio = 50;
 
+  criatura.precio = precio;
+  criatura.esAcademia = 0;
   criatura.pujas = "0," + precio + ";";
 
   return criatura;
 }
 
 export async function crearCriaturaAcademia(usuarioId: string): Promise<Criatura> {
-  let criatura = randomCriatura({}, 25, 17, 1);
+  const criatura: any = randomCriatura({}, 25, 17, 1);
   criatura.id = criatura.id || v4();
   criatura.clases = "";
   criatura.usuario = usuarioId;
+  criatura.esAcademia = 1;
+  criatura.destapes = "{}";
 
   const criaturaDoc = await CriaturaModel.create(criatura);
   const saved = criaturaDoc.toJSON() as Criatura;
@@ -581,18 +626,17 @@ export async function precioCriatura(criatura: Criatura): Promise<number> {
 // }
 
 export async function eliminarCriaturas(usuarioId: string): Promise<void> {
-  // await CriaturaModel.delete({ usuario: usuarioId })
-
-  const criaturas: any[] = await CriaturaModel.scan({ usuario: usuarioId }).attributes(["id"]).exec();
+  const criaturas: any[] = await CriaturaModel.query({ usuario: usuarioId }).attributes(["id"]).all().exec();
   if (!criaturas || !criaturas.length) return;
 
-  const criatirasIds = criaturas.map(c => c.id);
-  if (!criatirasIds || !criatirasIds.length) return;
+  const criatirasIds = criaturas.map((c) => c.id).filter(Boolean);
+  if (!criatirasIds.length) return;
 
   await batchDeleteChunked(CriaturaModel, criatirasIds);
 }
 
 export function valEntreno(num: number): number {
+  if (!Number.isFinite(num)) return 0;
   if (num > 100) {
     num = 100;
   } else if (num < 0) {
@@ -602,42 +646,44 @@ export function valEntreno(num: number): number {
 }
 
 export function getEdad(edad: number): number {
-  const now = (new Date()).getTime();
-  const time = now - edad;
+  const now = Date.now();
+  const time = now - (Number(edad) || now);
   const months = time / (30 * 24 * 60 * 60 * 1000);
-  return Math.floor(months)
+  return Math.floor(months);
 }
 
 export function getClase(clases: string): string {
   try {
-    return clases.split(";")[0].split(":")[0];
-  } catch (e) {
+    return (clases && clases.split(";")[0].split(":")[0]) || "barbaro";
+  } catch (_) {
     return "barbaro";
   }
 }
 
 export async function entreno() {
-  console.log("entreno()");
-
   const usuarios = await getUsuariosActivos();
 
   for (const usuario of usuarios) {
-    console.log("entreno() en usuario " + usuario.id);
     const criaturas = await getCriaturasUsuario(usuario.id);
 
-    let entreno;
+    let entrenoCfg = Object.assign({}, DEFAULT_ENTRENO);
+    if (usuario.entreno) {
+      try {
+        entrenoCfg = sanitizeEntrenoObject(JSON.parse(usuario.entreno));
+      } catch (_) {
+        const fallback = JSON.stringify(DEFAULT_ENTRENO);
+        await UsuarioModel.update({ id: usuario.id }, { entreno: fallback });
+      }
+    }
 
-    try {
-      entreno = JSON.parse(usuario.entreno);
-
-      for (let rs of criaturas) {
-
+    for (const rawCriatura of criaturas) {
+      try {
+        let rs: any = Object.assign({}, rawCriatura);
         const edad = Math.max(16, getEdad(rs.edad));
-
         const entrenos: number[] = [1, 1, 1, 1, 1, 1, 1];
         const clase = getClase(rs.clases);
 
-        if ("barbaro" == clase) {
+        if ("barbaro" === clase) {
           entrenos[0] = 2.5;
           entrenos[1] = 1;
           entrenos[2] = 1.5;
@@ -645,7 +691,7 @@ export async function entreno() {
           entrenos[4] = 2;
           entrenos[5] = 0.5;
           entrenos[6] = 1.5;
-        } else if ("arquero" == clase) {
+        } else if ("arquero" === clase) {
           entrenos[0] = 2;
           entrenos[1] = 1;
           entrenos[2] = 2.5;
@@ -653,7 +699,7 @@ export async function entreno() {
           entrenos[4] = 0.5;
           entrenos[5] = 1;
           entrenos[6] = 1.5;
-        } else if ("mago" == clase) {
+        } else if ("mago" === clase) {
           entrenos[0] = 1;
           entrenos[1] = 2.5;
           entrenos[2] = 2;
@@ -661,7 +707,7 @@ export async function entreno() {
           entrenos[4] = 1;
           entrenos[5] = 1.5;
           entrenos[6] = 1.5;
-        } else if ("paladin" == clase) {
+        } else if ("paladin" === clase) {
           entrenos[0] = 1;
           entrenos[1] = 1.5;
           entrenos[2] = 0.5;
@@ -669,7 +715,7 @@ export async function entreno() {
           entrenos[4] = 2.5;
           entrenos[5] = 1;
           entrenos[6] = 1.5;
-        } else if ("shinobi" == clase) {
+        } else if ("shinobi" === clase) {
           entrenos[0] = 1.5;
           entrenos[1] = 0.5;
           entrenos[2] = 1;
@@ -677,7 +723,7 @@ export async function entreno() {
           entrenos[4] = 1;
           entrenos[5] = 2;
           entrenos[6] = 1.5;
-        } else if ("healer" == clase) {
+        } else if ("healer" === clase) {
           entrenos[0] = 0.5;
           entrenos[1] = 2;
           entrenos[2] = 1;
@@ -685,22 +731,16 @@ export async function entreno() {
           entrenos[4] = 1.5;
           entrenos[5] = 2.5;
           entrenos[6] = 1.5;
-        } else {
-          console.log("error con el nombre de clase = " + clase);
         }
 
-        const fuerza = valEntreno(rs.fuerza + entreno.fuerza * (500.0 / (edad * edad)) * entrenos[0] / 10.0);
-        const magia = valEntreno(rs.magia + entreno.magia * (500.0 / (edad * edad)) * entrenos[1] / 10.0);
-        const agilidad = valEntreno(rs.agilidad + entreno.agilidad * (500.0 / (edad * edad)) * entrenos[2] / 10.0);
-        const reflejos = valEntreno(rs.reflejos + entreno.reflejos * (500.0 / (edad * edad)) * entrenos[3] / 10.0);
-        const constitucion = valEntreno(rs.constitucion + entreno.constitucion * (500.0 / (edad * edad)) * entrenos[4] / 10.0);
-        const defensa = valEntreno(rs.defensa + entreno.defensa * (500.0 / (edad * edad)) * entrenos[5] / 10.0);
-        const reaccion = valEntreno(rs.reaccion + entreno.reaccion * (500.0 / (edad * edad)) * entrenos[6] / 10.0);
-        // const frescura = valEntreno(rs.getFrescura() + (((double) entreno.frescura * 3)));
-        // const moral = valEntreno(rs.getMoral() + (((double) entreno.moral * 3)));
-
-        const precio = precioCriatura(rs);
-        rs.precio = precio;
+        const factor = (500.0 / (edad * edad)) / 10.0;
+        const fuerza = valEntreno((Number(rs.fuerza) || 0) + entrenoCfg.fuerza * factor * entrenos[0]);
+        const magia = valEntreno((Number(rs.magia) || 0) + entrenoCfg.magia * factor * entrenos[1]);
+        const agilidad = valEntreno((Number(rs.agilidad) || 0) + entrenoCfg.agilidad * factor * entrenos[2]);
+        const reflejos = valEntreno((Number(rs.reflejos) || 0) + entrenoCfg.reflejos * factor * entrenos[3]);
+        const constitucion = valEntreno((Number(rs.constitucion) || 0) + entrenoCfg.constitucion * factor * entrenos[4]);
+        const defensa = valEntreno((Number(rs.defensa) || 0) + entrenoCfg.defensa * factor * entrenos[5]);
+        const reaccion = valEntreno((Number(rs.reaccion) || 0) + entrenoCfg.reaccion * factor * entrenos[6]);
 
         rs.fuerza = fuerza;
         rs.magia = magia;
@@ -710,66 +750,95 @@ export async function entreno() {
         rs.defensa = defensa;
         rs.reaccion = reaccion;
         rs.media = fuerza + magia + agilidad + reflejos + constitucion + defensa + reaccion;
-        // rs.frescura = frescura;
-        // rs.moral = moral;
 
+        const precio = await precioCriatura(rs);
+        rs.precio = precio;
         rs = setEvol(rs);
 
-        await CriaturaModel.update(rs);
+        await CriaturaModel.update(
+          { id: rs.id },
+          {
+            fuerza,
+            magia,
+            agilidad,
+            reflejos,
+            constitucion,
+            defensa,
+            reaccion,
+            media: rs.media,
+            precio,
+            evolucion: rs.evolucion,
+          }
+        );
+      } catch (err) {
+        console.error("entreno creature update err", rawCriatura && rawCriatura.id, err);
       }
-    } catch (e) {
-      console.log("ENTRENAMIENTO ERRONEO = " + e);
-      const fallback = JSON.stringify({ fuerza: 2, magia: 2, agilidad: 2, reflejos: 2, constitucion: 2, defensa: 2, reaccion: 1 });
-      await UsuarioModel.update({ id: usuario.id }, { entreno: fallback });
     }
   }
 }
 
-
 export async function asignarMuertes(muertes: string) {
-  console.log("asignarMuertes");
-  const arrayMuertes = muertes.split(",");
+  if (!muertes) return;
+  const pairs = muertes
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 
-  if (arrayMuertes.length > 1) {
-    for (let i = 0; i < arrayMuertes.length - 1; i++) {
-      const muerte = arrayMuertes[i].split(":");
-
-      const asesinoDoc = await CriaturaModel.get(muerte[0]);
+  for (const entry of pairs) {
+    const [killerId, victimId] = entry.split(":");
+    if (killerId) {
+      const asesinoDoc = await CriaturaModel.get(killerId);
       if (asesinoDoc) {
         const asesino = asesinoDoc.toJSON();
-        const bajas = (asesino.bajas || 0) + 1;
+        const bajas = (Number(asesino.bajas) || 0) + 1;
         await CriaturaModel.update({ id: asesino.id }, { bajas });
       }
-
-      const victimaDoc = await CriaturaModel.get(muerte[1]);
+    }
+    if (victimId) {
+      const victimaDoc = await CriaturaModel.get(victimId);
       if (victimaDoc) {
         const victima = victimaDoc.toJSON();
-        const muertesCount = (victima.muertes || 0) + 1;
+        const muertesCount = (Number(victima.muertes) || 0) + 1;
         await CriaturaModel.update({ id: victima.id }, { muertes: muertesCount });
       }
     }
   }
 }
 
-export async function destapar(alineacionLocal, alineacionVisitante) {
-  if (alineacionLocal) {
+export async function destapar(alineacionLocal: any[], alineacionVisitante: any[]) {
+  if (Array.isArray(alineacionLocal)) {
     for (const local of alineacionLocal) {
+      if (!local || !local.id) continue;
       const criatura = await CriaturaModel.get(local.id);
-      destaparValorCriatura(criatura);
+      await destaparValorCriatura(criatura);
     }
   }
-  if (alineacionVisitante) {
+  if (Array.isArray(alineacionVisitante)) {
     for (const visitante of alineacionVisitante) {
+      if (!visitante || !visitante.id) continue;
       const criatura = await CriaturaModel.get(visitante.id);
-      destaparValorCriatura(criatura);
+      await destaparValorCriatura(criatura);
     }
   }
 }
 
-function destaparValorCriatura(criatura) {
-  const destapes: any = JSON.parse(criatura.destapes) || {};
-  const ocultos: any[] = [];
+async function destaparValorCriatura(criaturaDoc: any) {
+  if (!criaturaDoc) return;
+  const criatura =
+    typeof criaturaDoc.toJSON === "function" ? criaturaDoc.toJSON() : criaturaDoc;
+  if (!criatura || !criatura.id) return;
 
+  let destapes: Record<string, any> = {};
+  if (criatura.destapes && typeof criatura.destapes === "string") {
+    try {
+      const parsed = JSON.parse(criatura.destapes);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        destapes = parsed;
+      }
+    } catch (_) {}
+  }
+
+  const ocultos: string[] = [];
   if (!destapes.fu) ocultos.push("fu");
   if (!destapes.ma) ocultos.push("ma");
   if (!destapes.ag) ocultos.push("ag");
@@ -785,39 +854,45 @@ function destaparValorCriatura(criatura) {
     const oculto = ocultos[index];
     destapes.ultima = oculto;
 
-    if (oculto.equals("fu")) {
-      destapes.fu = calculoDestape(criatura.getFuerza(), destapes.desFu);
-    } else if ("ma" == oculto) {
-      destapes.ma = calculoDestape(criatura.getMagia(), destapes.desMa);
-    } else if ("ag" == oculto) {
-      destapes.ag = calculoDestape(criatura.getAgilidad(), destapes.desAg);
-    } else if ("rf" == oculto) {
-      destapes.rf = calculoDestape(criatura.getReflejos(), destapes.desRf);
-    } else if ("co" == oculto) {
-      destapes.co = calculoDestape(criatura.getConstitucion(), destapes.desCo);
-    } else if ("df" == oculto) {
-      destapes.df = calculoDestape(criatura.getDefensa(), destapes.desDf);
-    } else if ("rc" == oculto) {
-      destapes.rc = calculoDestape(criatura.getReaccion(), destapes.desRc);
-    } else if ("mut" == oculto) {
-      if (Math.random() * 4 >= 3) {
-        destapes.mut = criatura.getMutacion();
-      } else {
-        destapes.mut = "none";
-      }
-    } else if ("ele" == oculto) {
-      if (Math.random() * 4 >= 3) {
-        destapes.ele = criatura.getElemento();
-      } else {
-        destapes.ele = "none";
-      }
+    if (oculto === "fu") {
+      const count = Number(destapes.desFu) || 0;
+      destapes.desFu = count + 1;
+      destapes.fu = Math.round(calculoDestape(Number(criatura.fuerza) || 0, count));
+    } else if (oculto === "ma") {
+      const count = Number(destapes.desMa) || 0;
+      destapes.desMa = count + 1;
+      destapes.ma = Math.round(calculoDestape(Number(criatura.magia) || 0, count));
+    } else if (oculto === "ag") {
+      const count = Number(destapes.desAg) || 0;
+      destapes.desAg = count + 1;
+      destapes.ag = Math.round(calculoDestape(Number(criatura.agilidad) || 0, count));
+    } else if (oculto === "rf") {
+      const count = Number(destapes.desRf) || 0;
+      destapes.desRf = count + 1;
+      destapes.rf = Math.round(calculoDestape(Number(criatura.reflejos) || 0, count));
+    } else if (oculto === "co") {
+      const count = Number(destapes.desCo) || 0;
+      destapes.desCo = count + 1;
+      destapes.co = Math.round(calculoDestape(Number(criatura.constitucion) || 0, count));
+    } else if (oculto === "df") {
+      const count = Number(destapes.desDf) || 0;
+      destapes.desDf = count + 1;
+      destapes.df = Math.round(calculoDestape(Number(criatura.defensa) || 0, count));
+    } else if (oculto === "rc") {
+      const count = Number(destapes.desRc) || 0;
+      destapes.desRc = count + 1;
+      destapes.rc = Math.round(calculoDestape(Number(criatura.reaccion) || 0, count));
+    } else if (oculto === "mut") {
+      destapes.mut = Math.random() * 4 >= 3 && criatura.mutacion ? criatura.mutacion : "none";
+    } else if (oculto === "ele") {
+      destapes.ele = Math.random() * 4 >= 3 && criatura.elemento ? criatura.elemento : "none";
     }
 
-    const json = JSON.stringify(destapes);
-    CriaturaModel.update({ id: criatura.id }, { destapes: json })
+    await CriaturaModel.update({ id: criatura.id }, { destapes: JSON.stringify(destapes) });
   }
 }
 
 function calculoDestape(atr: number, des: number): number {
-  return (Math.random() * atr / (1 + 1 / (des + 1))) + 1;
+  const safeDes = Number(des) || 0;
+  return (Math.random() * atr) / (1 + 1 / (safeDes + 1)) + 1;
 }

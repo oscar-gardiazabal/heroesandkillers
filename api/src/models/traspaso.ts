@@ -25,12 +25,19 @@ const schema = {
   valor: Number,
   precio: Number,
   pujas: String,
-  pujaMax: Number
+  pujaMax: Number,
+  escrowed: {
+    type: Number,
+    default: 0,
+  },
 }
 
 export default dynamoose.model("hak_traspasos", new dynamoose.Schema(schema, { timestamps: true }), {
-  // update: true,
-  // create: true,
+  create: process.env.NODE_ENV !== "production",
+  waitForActive: {
+    enabled: false,
+    check: { timeout: 180000, frequency: 1000 },
+  },
 });
 
 export type Traspaso = SchemaType<typeof schema>;

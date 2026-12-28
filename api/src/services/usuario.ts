@@ -1,7 +1,9 @@
+import * as dynamoose from "dynamoose";
 import UsuarioModel, { Usuario } from "@/models/usuario";
 import UserModel, { User } from "@/models/user";
 import TrofeoModel from "@/models/trofeo";
 import MensajeUsuarioModel from "@/models/mensajeUsuario";
+import TraspasoModel from "@/models/traspaso";
 import { v4 } from "uuid";
 
 import { createTiempo } from "@/services/tiempo";
@@ -21,88 +23,113 @@ const leagueUsers = 10;
 
 export async function getUsuario(userId: string): Promise<Usuario | undefined> {
   const userDoc = await UsuarioModel.get(userId);
-  return userDoc && userDoc.toJSON() as Usuario;
+  return userDoc && (userDoc.toJSON() as Usuario);
+}
+
+async function claimInactiveSlot(updateData: Record<string, any>): Promise<Usuario | undefined> {
+  const candidates = ((await UsuarioModel
+    .scan({ activo: 0 })
+    .attributes(["id", "posicion"])
+    .all()
+    .exec()) || []) as any[];
+
+  if (!candidates.length) {
+    return undefined;
+  }
+
+  const sorted = [...candidates].sort(
+    (a, b) => (Number(a.posicion) || 999999) - (Number(b.posicion) || 999999)
+  );
+
+  for (const candidate of sorted) {
+    if (!candidate || !candidate.id) continue;
+    try {
+      const updatedDoc = await UsuarioModel.update(
+        { id: candidate.id },
+        updateData,
+        { condition: new dynamoose.Condition().where("activo").eq(0), return: "document" }
+      );
+      if (updatedDoc) {
+        return typeof (updatedDoc as any).toJSON === "function"
+          ? ((updatedDoc as any).toJSON() as Usuario)
+          : (updatedDoc as any);
+      }
+      const fetched = await UsuarioModel.get(candidate.id);
+      if (fetched) return fetched.toJSON() as Usuario;
+    } catch (_) {
+      // Another concurrent signup claimed this slot first; try next candidate.
+    }
+  }
+
+  return undefined;
 }
 
 export async function crearUsuario(username?: string): Promise<Usuario> {
-
-  console.log("usuariosActivos()")
   const activos = await usuariosActivos();
-  console.log("usuariosActivos()", activos)
   const posicion = activos + 1;
-  console.log("posicion", posicion);
 
-  if (1 == posicion) {
-    console.log("createTiempo()")
+  if (posicion === 1) {
     await createTiempo("entreno");
   }
 
   const division = divisionAbsolutaByPosicion(posicion);
-  console.log("division", division);
 
-  //TODO:
-  // const posRelativa = 
-  const posRelativa = posicion;
-
-  if (1 == posRelativa) {
-    console.log("1 == posRelativa")
-    const usuarios = await UsuarioModel.scan({ posicion: { ge: posicion } }).exec()
-
-    if (!usuarios.length) {
-      console.log("rellenarUsuarios", division)
+  if (posicion === 1) {
+    const usuarios = await UsuarioModel.scan({ posicion: { ge: posicion } }).count().exec();
+    if (!usuarios.count) {
       await rellenarUsuarios(division);
     }
   }
 
-  console.log("getNewUsuario")
-  let usuario: Usuario;
-  try {
-    usuario = await getNewUsuario();
-  } catch (e) {
-    await rellenarUsuarios(division);
-    usuario = await getNewUsuario();
-  }
-
-  const updateData: any = {
+  const updateData: Record<string, any> = {
     activo: 1,
     oro: 5000,
-    cons: ""
+    cons: "",
+    alin: "",
+    alinAcad: "",
+    entreno: "",
   };
   if (username) {
     updateData.username = username;
   }
 
+  let usuario = await claimInactiveSlot(updateData);
+  if (!usuario) {
+    await rellenarUsuarios(division);
+    usuario = await claimInactiveSlot(updateData);
+  }
+  if (!usuario) {
+    await rellenarUsuarios(division + 1);
+    usuario = await claimInactiveSlot(updateData);
+  }
+  if (!usuario) {
+    throw new Error("No se pudo asignar un club libre");
+  }
+
   const usuarioId = usuario.id;
 
-  const promises: any[] = [];
-
-  console.log("UserModel.update")
-  const userUpdatePromise = UsuarioModel.update({ id: usuarioId }, updateData);
-  promises.push(userUpdatePromise);
-
-  console.log("eliminarCriaturas", usuarioId)
   await eliminarCriaturas(usuarioId);
+  const promises: Promise<any>[] = [];
   for (let i = 0; i < 10; i++) {
     promises.push(crearCriatura(usuarioId));
   }
   for (let i = 0; i < 10; i++) {
     promises.push(crearCriaturaAcademia(usuarioId));
   }
-
-  console.log("crearCriaturas");
   await Promise.all(promises);
 
-  console.log("return usuario", usuario.id);
   return Object.assign({}, usuario, updateData);
 }
 
 const pendingUsuarioByUserId = new Map<string, Promise<string>>();
 const usuarioIdCache = new Map<string, { value: string; expiresAt: number }>();
-const USUARIO_CACHE_TTL_MS = 5 * 60 * 1000;
+const USUARIO_CACHE_TTL_MS = 60 * 1000;
 
 export async function ensureUsuarioId(user: User, username?: string): Promise<string> {
-  if (user.usuario_id) {
-    return user.usuario_id;
+  if (!user || !user.id) {
+    const err: any = new Error("Unauthorized");
+    err.status = 401;
+    throw err;
   }
 
   const cached = usuarioIdCache.get(user.id);
@@ -120,14 +147,24 @@ export async function ensureUsuarioId(user: User, username?: string): Promise<st
 
   const task = (async () => {
     const userDoc = await UserModel.get(user.id);
-    const dbUser = userDoc && (userDoc.toJSON() as User);
+    if (!userDoc) {
+      usuarioIdCache.delete(user.id);
+      const err: any = new Error("Unauthorized");
+      err.status = 401;
+      throw err;
+    }
+
+    const dbUser = userDoc.toJSON() as User;
     if (dbUser && dbUser.usuario_id) {
-      usuarioIdCache.set(user.id, {
-        value: dbUser.usuario_id,
-        expiresAt: Date.now() + USUARIO_CACHE_TTL_MS,
-      });
-      user.usuario_id = dbUser.usuario_id;
-      return dbUser.usuario_id;
+      const clubDoc = await UsuarioModel.get(dbUser.usuario_id);
+      if (clubDoc) {
+        usuarioIdCache.set(user.id, {
+          value: dbUser.usuario_id,
+          expiresAt: Date.now() + USUARIO_CACHE_TTL_MS,
+        });
+        user.usuario_id = dbUser.usuario_id;
+        return dbUser.usuario_id;
+      }
     }
 
     const usuario = await crearUsuario(username);
@@ -154,28 +191,18 @@ export async function usuariosActivos(): Promise<number> {
 }
 
 export async function rellenarUsuarios(division: number, numero?: number) {
-  console.log("usuario rellenarUsuarios");
-
   numero = numero || numUsuariosDivision(division);
-
-  let posicion0 = posicion0Division(division);
-
-  const promises: any[] = [];
+  const posicion0 = posicion0Division(division);
+  const promises: Promise<any>[] = [];
 
   for (let i = 0; i < numero; i++) {
     const posicion = posicion0 + i;
-
-    //CHECK POSITION USER NOT EXISTS YET
     const response = await UsuarioModel.scan({ posicion }).count().exec();
-    const userCount = response.count;
-
-    if (userCount) {
-      console.log("user already exists", userCount, posicion);
+    if (response.count) {
       continue;
-    };
+    }
 
     const sub = await subDivision(division, i);
-
     const usuarioId = v4();
     await UsuarioModel.create({
       id: usuarioId,
@@ -195,7 +222,6 @@ export async function rellenarUsuarios(division: number, numero?: number) {
     }
   }
 
-  console.log("crearCriaturas");
   await Promise.all(promises);
 }
 
@@ -203,20 +229,21 @@ export async function getNewUsuario(): Promise<Usuario> {
   const usuarios = await UsuarioModel
     .scan({ activo: 0 })
     .attributes(["id", "posicion"])
+    .all()
     .exec();
 
   if (!usuarios || !usuarios.length) {
-    throw "getNewUsuario !usuarios.length";
+    throw new Error("getNewUsuario !usuarios.length");
   }
 
   const usuario = getMinPosicion(usuarios);
-
-  console.log("UsuarioModel.get", usuario.id);
   const usuarioDoc = await UsuarioModel.get(usuario.id);
+  if (!usuarioDoc) {
+    throw new Error("Usuario no encontrado");
+  }
   return usuarioDoc.toJSON() as any;
 }
 
-// https://codeburst.io/javascript-finding-minimum-and-maximum-values-in-an-array-of-objects-329c5c7e22a2
 function getMinPosicion(usuarios: any): Usuario {
   let minUsuario = usuarios[0];
   let min = usuarios[0].posicion;
@@ -233,22 +260,21 @@ function getMinPosicion(usuarios: any): Usuario {
 
 export async function loadUsuario(id: string) {
   const usuarioDoc = await UsuarioModel.get(id);
-  return usuarioDoc.toJSON();
+  return usuarioDoc ? usuarioDoc.toJSON() : undefined;
 }
 
 export async function getUsuariosActivos(): Promise<Usuario[]> {
-  const usuarios = await UsuarioModel.scan({ activo: 1 }).exec();
-  return usuarios as any[];
+  const usuarios = await UsuarioModel.scan({ activo: 1 }).all().exec();
+  return (usuarios || []) as any[];
 }
 
 export function getName(usuario): string {
-  return usuario.username || "bot_" + usuario.id;
+  return (usuario && usuario.username) || "bot_" + (usuario && usuario.id ? usuario.id : "");
 }
 
 export async function getUsuariosDivision(division: number): Promise<Usuario[]> {
-  console.log("usuario getUsuariosDivision");
-  const usuarios: any[] = await UsuarioModel.scan({ division }).exec();
-  return usuarios;
+  const usuarios: any[] = await UsuarioModel.scan({ division }).all().exec();
+  return usuarios || [];
 }
 
 function parsePuntos(raw?: string): { puntos: number; bajas: number; muertes: number } {
@@ -262,9 +288,7 @@ function parsePuntos(raw?: string): { puntos: number; bajas: number; muertes: nu
 }
 
 export async function ordenarPosiciones(division: number) {
-  console.log("ordenarPosiciones");
-
-  const usuarios: Usuario[] = (await UsuarioModel.scan({ division }).exec()) as any[];
+  const usuarios: Usuario[] = ((await UsuarioModel.scan({ division }).all().exec()) || []) as any[];
   if (!usuarios.length) return;
 
   const ordenados = [...usuarios].sort((a, b) => {
@@ -285,53 +309,73 @@ export async function ordenarPosiciones(division: number) {
 }
 
 export async function loadUsuarioPosicion(posicion: number): Promise<Usuario | undefined> {
-  const usuarios: any[] = await UsuarioModel.scan({ posicion }).exec();
-  return usuarios[0];
+  const usuarios: any[] = await UsuarioModel.scan({ posicion }).all().exec();
+  return usuarios && usuarios[0];
 }
 
 export async function copaLiga(division: number) {
-  const date = new Date();
-  const dias = (date.getTime() / 86400000);
+  const dias = Date.now() / 86400000;
+  const usuarios: any[] = ((await UsuarioModel.scan({ division }).all().exec()) || []) as any[];
+  if (!usuarios.length) return undefined;
 
-  const usuarios: any[] = await UsuarioModel.scan({ division }).exec();
-  const posiciones: number[] = usuarios.map(u => u.posicion);
+  const posiciones: number[] = usuarios
+    .map((u) => Number(u.posicion))
+    .filter((p) => Number.isFinite(p) && p > 0);
+  if (!posiciones.length) return undefined;
+
   const min = Math.min(...posiciones);
-  const usuario = usuarios.find(u => u.posicion == min);
+  const usuario = usuarios.find((u) => Number(u.posicion) === min) || usuarios[0];
+  if (!usuario || !usuario.id) return undefined;
 
   return await TrofeoModel.create({
     usuario: usuario.id,
     tipo: "liga",
     rango: division,
     fecha: dias
-  })
+  });
 }
 
-//if missing
 export async function repararUsuarios(division: number): Promise<void> {
-  console.log("usuario repararUsuarios", division);
+  const batallas = ((await BatallaModel.scan({ division }).attributes(["eqLocId", "eqVisId"]).all().exec()) || []) as any[];
+  const ids = Array.from(
+    new Set(
+      batallas
+        .reduce((acc: string[], b: any) => {
+          if (b && b.eqLocId) acc.push(String(b.eqLocId));
+          if (b && b.eqVisId) acc.push(String(b.eqVisId));
+          return acc;
+        }, [])
+    )
+  );
 
-  const batallas = await BatallaModel.scan({ division }).attributes(["eqLocId"]).exec();
-  const ids = batallas.map(b => b.eqLocId);
-
+  let slot = 1;
   for (const id of ids) {
-    const response = await UsuarioModel.scan({ id }).count().exec();
-    const count = response.count;
-
-    if (!count) {
-      await UsuarioModel.create({ id });
+    const existing = await UsuarioModel.get(id);
+    if (!existing) {
+      const posicion = posicionAbsoluta(division, Math.min(10, slot));
+      slot++;
+      await UsuarioModel.create({
+        id,
+        division,
+        div: division,
+        posicion,
+        username: "bot_" + posicion,
+        puntos: "0,0-0",
+        activo: 0,
+      });
     }
   }
 }
 
 export async function getLiga(div: number): Promise<Usuario[]> {
-
-  const mapa = await getUsuariosDivision(div);
-  if (mapa.length != leagueUsers) {
+  let mapa = await getUsuariosDivision(div);
+  if (mapa.length !== leagueUsers) {
     await checkDivision(div, mapa.length);
+    mapa = await getUsuariosDivision(div);
   }
 
-  for (const usuario of mapa) {
-    // usuario.username = getName(usuario);
+  return mapa.map((raw: any) => {
+    const usuario = typeof raw.toJSON === "function" ? raw.toJSON() : Object.assign({}, raw);
     usuario.alin = "";
     usuario.alinAcad = "";
     usuario.entreno = "";
@@ -339,9 +383,8 @@ export async function getLiga(div: number): Promise<Usuario[]> {
     usuario.graficos = "";
     usuario.academia = "";
     usuario.oro = 0;
-  }
-
-  return mapa;
+    return usuario;
+  });
 }
 
 export async function eliminarCuentaUsuario(user: User): Promise<void> {
@@ -367,6 +410,10 @@ export async function eliminarCuentaUsuario(user: User): Promise<void> {
             activo: 0,
             username: "bot_" + (actual.posicion || "0"),
             cons: "",
+            alin: "",
+            alinAcad: "",
+            entreno: "",
+            oro: 0,
           }
         );
       }
@@ -375,9 +422,20 @@ export async function eliminarCuentaUsuario(user: User): Promise<void> {
     }
 
     try {
+      const sellerAuctions = ((await TraspasoModel.scan({ vendedor: usuarioId }).all().exec()) || []) as any[];
+      await Promise.all(
+        sellerAuctions
+          .filter((t: any) => t && t.id)
+          .map((t: any) => TraspasoModel.update({ id: t.id }, { vendedor: "mazmorras" }))
+      );
+    } catch (err) {
+      console.warn("eliminarCuentaUsuario auctions err", err);
+    }
+
+    try {
       const [sentMsgs, receivedMsgs] = await Promise.all([
-        MensajeUsuarioModel.scan({ emisor: usuarioId }).exec(),
-        MensajeUsuarioModel.scan({ receptor: usuarioId }).exec(),
+        MensajeUsuarioModel.scan({ emisor: usuarioId }).all().exec(),
+        MensajeUsuarioModel.scan({ receptor: usuarioId }).all().exec(),
       ]);
       const msgIds = new Set<string>();
       for (const m of [...(sentMsgs || []), ...(receivedMsgs || [])] as any[]) {

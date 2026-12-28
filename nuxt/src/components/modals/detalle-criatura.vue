@@ -6,11 +6,8 @@
   >
     <v-card>
       <div class="titulo">
-        <span id="nombre"></span>
-        "
-        <div id="apodoDetalles" class="apodoInput" contenteditable></div>
-        "
-        <div class="maximizar" onclick="detalles();"></div>
+        <span id="nombre">{{ criatura && criatura.nombre }}</span>
+        <span v-if="criatura && criatura.apodo"> "{{ criatura.apodo }}"</span>
       </div>
 
       <div class="cuerpo tabla innerTabla20" style="font-weight: bold">
@@ -43,13 +40,13 @@
                     <tr class="UnHighLight">
                       <td>Elemento:</td>
                       <td id="elemento" style="text-align: right">
-                        {{ criatura && criatura.elem }}
+                        {{ (criatura && criatura.elemento) || "-" }}
                       </td>
                     </tr>
                     <tr class="UnHighLight">
                       <td>Mutación:</td>
                       <td id="mutacion" style="text-align: right">
-                        {{ criatura && criatura.muta }}
+                        {{ (criatura && criatura.mutacion) || "-" }}
                       </td>
                     </tr>
                   </tbody>
@@ -84,9 +81,9 @@
                       </td>
                     </tr>
                     <tr class="UnHighLight">
-                      <td>Constitucion:</td>
+                      <td>Constitución:</td>
                       <td id="constitucion" style="text-align: right">
-                        {{ criatura && criatura.contitucion }}
+                        {{ criatura && criatura.constitucion }}
                       </td>
                     </tr>
                     <tr class="UnHighLight">
@@ -96,7 +93,7 @@
                       </td>
                     </tr>
                     <tr class="UnHighLight">
-                      <td>Reacciín:</td>
+                      <td>Reacción:</td>
                       <td id="reaccion" style="text-align: right">
                         {{ criatura && criatura.reaccion }}
                       </td>
@@ -184,17 +181,7 @@
                     </tr>
                     <tr class="UnHighLight">
                       <td>Valor</td>
-                      <td id="valor" style="text-align: right"></td>
-                    </tr>
-                    <tr>
-                      <td style="width: 100%">
-                        <button
-                          style="float: right"
-                          onclick="equipoJs.botonVender();"
-                        >
-                          Vender
-                        </button>
-                      </td>
+                      <td id="valor" style="text-align: right">{{ (criatura && criatura.precio) || 50 }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -209,10 +196,8 @@
 
 <script lang="ts">
 import Vue from "vue";
-import axios from "@/libraries/axios";
-
-import { API_URL } from "@/assets/js/utils";
 import store from "@/store";
+import perfilStore from "@/store/perfil";
 
 import { Criatura } from "../../../../api/src/models/criatura";
 
@@ -236,16 +221,11 @@ export default Vue.extend({
   },
   asyncComputed: {
     async criatura(): Promise<Criatura | undefined> {
-      const storeCriaturaId = this.storeCriaturaId;
-      const storeCriatura = this.storeCriatura;
-
-      if (storeCriatura) return storeCriatura;
-
-      if (storeCriaturaId) {
-        const req = API_URL + "/criatura/" + storeCriaturaId;
-        const response = await axios.get(req);
-        return response.data;
+      if (this.storeCriatura) return this.storeCriatura;
+      if (this.storeCriaturaId && Array.isArray(perfilStore.equipo)) {
+        return perfilStore.equipo.find((c) => c.id === this.storeCriaturaId);
       }
+      return undefined;
     },
   },
 });

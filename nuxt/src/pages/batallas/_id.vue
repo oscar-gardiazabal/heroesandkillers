@@ -53,40 +53,42 @@
       </div>
     </div>
 
-    <!-- <div id="datosBatalla" class="grid_4 contenedor" style="height: 100%">
-      <div class="titulo">DATOS DE LA BATALLA</div>
-
-      <div id="resultadosBatalla" class="cuerpo tabla">
-        <div class="subtitulo">
-          <table class="thead" style="width: 100%">
-            <tbody>
-              <tr>
-                <td id="equipoLocal" class="escudo">
-                  <p></p>
-                </td>
-                <td id="resultado">
-                  <p></p>
-                </td>
-                <td id="equipoVisitante" class="escudo">
-                  <p></p>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+    <div v-if="showStatsPanel" class="contenedor batalla-stats-panel">
+      <div class="titulo batalla-stats-head">
+        <span>{{ $t("battle.statsBtn") }}</span>
+        <button type="button" class="minBoton" @click="showStatsPanel = false">
+          {{ $t("common.close") }}
+        </button>
+      </div>
+      <div class="cuerpo batalla-stats-body">
+        <div v-if="resultadoInfo" class="batalla-stats-score">
+          <strong>{{ resultadoInfo.localNombre }}</strong>
+          <span class="fin-score">{{ resultadoInfo.marcador }}</span>
+          <strong>{{ resultadoInfo.visitanteNombre }}</strong>
         </div>
-        <div>
-          <table class="tbody" style="width: 100%">
-            <tbody id="muertes"></tbody>
-          </table>
+
+        <div class="batalla-kills-box">
+          <div class="batalla-subhead">{{ $t("battle.killsTitle") }}</div>
+          <div v-if="!killFeed.length" class="batalla-empty">{{ $t("battle.noKills") }}</div>
+          <div v-for="(k, idx) in killFeed" :key="idx" class="batalla-kill-row">
+            <span class="kill-killer">{{ k.killer }}</span>
+            <v-icon x-small color="amber">mdi-sword-cross</v-icon>
+            <span class="kill-victim">{{ k.victim }}</span>
+          </div>
+        </div>
+
+        <div v-if="selected" class="batalla-unit-box">
+          <div class="batalla-subhead">{{ selected.nombre }} ({{ selected.raza }} · {{ selected.clase }})</div>
+          <div class="batalla-unit-grid">
+            <span>{{ $t("lineup.attitude") }}: <b>{{ selected.actitud }}</b></span>
+            <span>{{ $t("cat.element") }}: <b>{{ selected.elemento || "-" }}</b></span>
+            <span>{{ $t("cat.mutation") }}: <b>{{ selected.mutacion || "-" }}</b></span>
+            <span>Max Hit: <b>{{ selected.golpeMax || 0 }}</b></span>
+            <span>Max Heal: <b>{{ selected.curaMax || 0 }}</b></span>
+          </div>
         </div>
       </div>
-
-      <div id="estadisticas" class="cuerpo tabla" style="display: none">
-        <div>
-          <div class="stats"></div>
-        </div>
-      </div>
-    </div> -->
+    </div>
   </div>
 </template>
 
@@ -100,7 +102,7 @@ import swal from "@/libraries/sweetalert";
 import { API_URL, timeout } from "@/assets/js/utils";
 import { documentLoad } from "@/assets/js/base";
 import { loadImagenes } from "@/assets/js/common";
-import { getEquipoAcademia, org } from "@/assets/js/ajax";
+import { org } from "@/assets/js/ajax";
 import { IAsprite, IAfin } from "@/assets/js/batalla/IAsprite";
 import { campoBatallaX, campoBatallaY } from "@/assets/js/crearBatallas";
 
@@ -114,9 +116,9 @@ declare global {
   }
 }
 
-const Ticker = createjs.Ticker;
-
-var spriteArray: any[] = [];
+function getTicker(): any {
+  return typeof createjs !== "undefined" ? createjs.Ticker : null;
+}
 
 export default Vue.extend({
   name: "Batallas",
@@ -125,11 +127,17 @@ export default Vue.extend({
       visorBatallasIniciado: false,
       loadingBatalla: false,
       batallaTerminada: false,
+      showStatsPanel: false,
+      loadedBattleId: "",
       frame: 0,
       framerate: 1,
       loadBatalla: null as any,
       grupos: {} as any,
       selected: null as any,
+      stageInstance: null as any,
+      ovalInstance: null as any,
+      spriteArray: [] as any[],
+      ligaNames: {} as Record<string, string>,
     };
     return data as typeof data & {
       batallas?: Batalla[];
@@ -146,18 +154,24 @@ export default Vue.extend({
       return perfil.division;
     },
     stage(): any {
+      if (this.stageInstance) return this.stageInstance;
       const canvas = this.$refs.canvas;
+      if (!canvas || typeof createjs === "undefined") return null;
       const stage = new createjs.Stage(canvas);
       stage.enableMouseOver();
+      this.stageInstance = stage;
       return stage;
     },
     oval(): any {
+      if (this.ovalInstance) return this.ovalInstance;
+      if (typeof createjs === "undefined") return null;
       const newOval = new createjs.Shape();
       newOval.graphics
         .beginStroke("black")
         .beginFill("yellow")
         .drawEllipse(-21, 10, 45, 20);
       newOval.name = "oval";
+      this.ovalInstance = newOval;
       return newOval;
     },
     criaturas(): any | undefined {
@@ -179,13 +193,28 @@ export default Vue.extend({
     },
     res(): any | undefined {
       const batalla = this.batalla;
-      if (!batalla) return;
-      return JSON.parse(batalla.res);
+      if (!batalla || !batalla.res) return;
+      try {
+        return JSON.parse(batalla.res);
+      } catch (_) {
+        return undefined;
+      }
     },
     muertes(): any[] {
       const res = this.res;
-      if (!res) return [];
-      return res.muertes.split(",");
+      if (!res || !res.muertes) return [];
+      return String(res.muertes).split(",").filter(Boolean);
+    },
+    killFeed(): Array<{ killer: string; victim: string }> {
+      return this.muertes.map((entry: string) => {
+        const [kId, vId] = String(entry).split(":");
+        const kObj = this.getCriaturaAlineacion(kId);
+        const vObj = this.getCriaturaAlineacion(vId);
+        return {
+          killer: (kObj && kObj.nombre) || kId || "-",
+          victim: (vObj && vObj.nombre) || vId || "-",
+        };
+      });
     },
     resultadoInfo(): {
       titulo: string;
@@ -201,8 +230,14 @@ export default Vue.extend({
       const partes = String(res.resultado).split("-").map((n) => parseInt(n, 10) || 0);
       const ptsLocal = partes[0] || 0;
       const ptsVis = partes[1] || 0;
-      const localNombre = batalla.eqLocName || this.$t("battle.homeTeam");
-      const visitanteNombre = batalla.eqVisName || this.$t("battle.awayTeam");
+      const localNombre =
+        batalla.eqLocName ||
+        this.ligaNames[batalla.eqLocId] ||
+        this.$t("battle.homeTeam");
+      const visitanteNombre =
+        batalla.eqVisName ||
+        this.ligaNames[batalla.eqVisId] ||
+        this.$t("battle.awayTeam");
       const perfilId = this.perfil && this.perfil.id;
 
       let ganadorTexto = this.$t("battle.draw");
@@ -289,10 +324,16 @@ export default Vue.extend({
         return current;
       }
 
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (current && Number(current.fecha || 0) > nowSec) {
+        swal(this.$t("battle.notPlayedYet"), "", "info");
+        return undefined;
+      }
+
       const response = await axios.get(
         API_URL + "/batallas/calcular/" + batallaId
       );
-      return response && response.data;
+      return (response && response.data) || undefined;
     },
     async equipo1(): Promise<any[] | undefined> {
       const batalla = this.batalla;
@@ -320,11 +361,32 @@ export default Vue.extend({
     },
   },
   watch: {
+    batallaId: {
+      immediate: true,
+      handler(newId) {
+        if (newId && this.loadedBattleId && newId !== this.loadedBattleId) {
+          this.resetVisor();
+        }
+      },
+    },
     batalla: {
       immediate: true,
-      handler(batalla) {
+      async handler(batalla) {
         if (batalla) {
+          if (this.loadedBattleId && batalla.id !== this.loadedBattleId) {
+            this.resetVisor();
+          }
           this.reproduccionEvents();
+          if (batalla.division) {
+            try {
+              const ligaRes = await axios.get(API_URL + "/usuarios/liga/" + batalla.division);
+              const map: Record<string, string> = {};
+              for (const u of (ligaRes && ligaRes.data) || []) {
+                if (u && u.id) map[u.id] = u.username || u.id;
+              }
+              this.ligaNames = map;
+            } catch (_) {}
+          }
         }
       },
     },
@@ -332,86 +394,59 @@ export default Vue.extend({
   mounted() {
     documentLoad();
   },
+  activated() {
+    if (this.batallaId && this.loadedBattleId && this.batallaId !== this.loadedBattleId) {
+      this.resetVisor();
+    }
+  },
   deactivated() {
-    Ticker.removeEventListener("tick", this.tick);
+    const t = getTicker();
+    if (t) t.removeEventListener("tick", this.tick);
   },
   beforeDestroy() {
-    Ticker.removeEventListener("tick", this.tick);
+    const t = getTicker();
+    if (t) t.removeEventListener("tick", this.tick);
   },
   methods: {
-    mostrarDatos() {
-      const res = this.res;
-      const muertes = this.muertes;
-
-      $("#datosBatalla .cuerpo").css("display", "none");
-      $("#resultadosBatalla").css("display", "inherit");
-
-      // $("#equipoLocal > p").text(batalla.eqLocName);
-      // $("#equipoVisitante > p").text(batalla.eqVisName);
-
-      $("#resultado > p").text(res.resultado);
-
-      var table = $("#muertes");
-      table.html("");
-
-      for (var i = 0; i < muertes.length - 1; i++) {
-        var tr = $("<tr>");
-        table.append(tr);
-        tr.addClass("UnHighLight");
-        var muerte = muertes[i].split(":");
-
-        var td1 = $("<td>");
-        tr.append(td1);
-        td1.css({
-          "text-align": "right",
-          width: "auto",
-          "text-overflow": "ellipsis",
-        });
-        var asesino = this.getCriaturaAlineacion(muerte[0]).nombre;
-        td1.html(asesino);
-
-        var td2 = $("<td>");
-        tr.append(td2);
-        td2.css({
-          width: "20px",
-          "text-align": "center",
-        });
-        td2.html("<img src='" + org + "img/iconos/espada.png'/>");
-
-        var td3 = $("<td>");
-        tr.append(td3);
-        td3.css({
-          "text-align": "left",
-          width: "auto",
-          "text-overflow": "ellipsis",
-        });
-        var victima = this.getCriaturaAlineacion(muerte[1]).nombre;
-        td3.html(victima);
+    resetVisor() {
+      const t = getTicker();
+      if (t) {
+        t.removeEventListener("tick", this.tick);
+        t.setPaused(true);
       }
+      if (this.stageInstance) {
+        this.stageInstance.removeAllChildren();
+        this.stageInstance.update();
+      }
+      this.visorBatallasIniciado = false;
+      this.loadingBatalla = false;
+      this.batallaTerminada = false;
+      this.loadedBattleId = "";
+      this.frame = 0;
+      this.loadBatalla = null;
+      this.grupos = {};
+      this.spriteArray = [];
+      this.selected = null;
     },
     getCriaturaAlineacion(id) {
       const batalla = this.batalla;
+      if (!batalla) return null;
 
-      if (!batalla) {
-        swal("getCriaturaAlineacion !batalla");
-        return;
-      }
-
-      var alineacion = JSON.parse(batalla.alinLoc);
-      for (var i = 0; i < alineacion.length; i++) {
-        if (alineacion[i].id == id) {
-          //==
-          return alineacion[i];
+      try {
+        const alinLoc = batalla.alinLoc ? JSON.parse(batalla.alinLoc) : this.equipo1 || [];
+        for (let i = 0; i < alinLoc.length; i++) {
+          if (alinLoc[i] && alinLoc[i].id == id) return alinLoc[i];
         }
-      }
+      } catch (_) {}
 
-      alineacion = JSON.parse(batalla.alinVis);
-      for (var i = 0; i < alineacion.length; i++) {
-        if (alineacion[i].id == id) {
-          //==
-          return alineacion[i];
+      try {
+        const alinVis = batalla.alinVis ? JSON.parse(batalla.alinVis) : this.equipo2 || [];
+        for (let i = 0; i < alinVis.length; i++) {
+          if (alinVis[i] && alinVis[i].id == id) return alinVis[i];
         }
-      }
+      } catch (_) {}
+
+      return null;
     },
     centrarGameArea() {
       var canvas = document.createElement("canvas");
@@ -545,29 +580,25 @@ export default Vue.extend({
         }
       }, 50);
     },
-    async comprobarTipo(tipo) {
-      if (tipo == "academia") {
-        await getEquipoAcademia();
-      }
+    async comprobarTipo(_tipo) {
+      // No-op: academy lineups are already embedded in batalla.alinLoc / alinVis
     },
     async verBatalla(): Promise<boolean> {
-      let batalla = this.batalla;
+      const batalla = this.batalla;
       const equipo1 = this.equipo1;
       const equipo2 = this.equipo2;
       const criaturas = this.criaturas;
+      const stage = this.stage;
 
-      if (!batalla) {
-        swal("verBatalla !batalla");
-        throw "verBatalla !batalla";
-      }
-      if (!equipo1 || !equipo2) {
-        swal("!equipo1 || !equipo2");
-        throw "!equipo1 || !equipo2";
+      if (!batalla || !batalla.res || !equipo1 || !equipo2 || !stage) {
+        return false;
       }
 
       await loaderBatalla.start();
-
-      this.comprobarTipo(batalla.tipo);
+      stage.removeAllChildren();
+      this.grupos = {};
+      this.spriteArray = [];
+      this.loadedBattleId = batalla.id;
 
       document.body.style.cursor = "wait";
 
@@ -708,7 +739,8 @@ export default Vue.extend({
       // }
     },
     tick(event?: any) {
-      if (Ticker.getPaused() || (event && event.paused)) return;
+      const t = getTicker();
+      if (!t || t.getPaused() || (event && event.paused)) return;
       this.stepFrame();
     },
     stepFrame() {
@@ -716,7 +748,7 @@ export default Vue.extend({
       const loadBatalla = this.loadBatalla;
       const grupos = this.grupos;
       const criaturas = this.criaturas;
-      if (!loadBatalla || !loadBatalla.length) return;
+      if (!stage || !loadBatalla || !loadBatalla.length) return;
 
       if (this.frame < 0) {
         this.frame = 0;
@@ -741,88 +773,27 @@ export default Vue.extend({
       }
     },
     setSpritesPaused(paused: boolean) {
-      for (let i = 0; i < spriteArray.length; i++) {
-        spriteArray[i].paused = paused;
+      for (let i = 0; i < this.spriteArray.length; i++) {
+        this.spriteArray[i].paused = paused;
       }
     },
     runBatalla() {
       loaderBatalla.stop();
-      Ticker.removeEventListener("tick", this.tick);
-      Ticker.addEventListener("tick", this.tick);
-      Ticker.setPaused(false);
-      Ticker.setFPS(22);
+      const t = getTicker();
+      if (!t) return;
+      t.removeEventListener("tick", this.tick);
+      t.addEventListener("tick", this.tick);
+      t.setPaused(false);
+      t.setFPS(22);
     },
-    // contraer: function () {
-    //   $("#estadisticas").css("display", "none");
-    // },
-    expandir(id, equipo) {
-      $(".cuerpo").css("display", "none");
-      $("#estadisticas").css("display", "inherit");
-      this.mostrarStats(id, equipo);
-    },
-    mostrarStats(id, equipo) {
-      // const batalla = this.batalla;
+    expandir(id, _equipo) {
       const criaturas = this.criaturas;
-
-      var div = $("#estadisticas .stats").html("");
-
-      // if (equipo == 1) {
-      //   div.append("equipo: " + batalla.eqLocName);
-      // } else {
-      //   div.append("equipo: " + batalla.eqVisName);
-      // }
-
-      const criatura = criaturas[id];
-      this.selected = criatura;
-      //console.log(criatura);
-
-      div.append("<div>nombre: " + criatura.nombre);
-      div.append("<div>actitud: " + criatura.actitud);
-      div.append("<hr>");
-
-      div.append("<div>fuerza: " + criatura.fuerza);
-      div.append("<div>magia: " + criatura.magia);
-      div.append("<div>agilidad: " + criatura.agilidad);
-      div.append("<div>reflejos: " + criatura.reflejos);
-      div.append("<div>constitucion: " + criatura.constitucion);
-      div.append("<div>defensa: " + criatura.defensa);
-      div.append("<div>reaccion: " + criatura.reaccion);
-      div.append("<hr>");
-
-      div.append("<div>raza: " + criatura.raza);
-      div.append("<div>clase: " + criatura.clase);
-
-      var efecto = criatura.efecto;
-      if (!efecto) {
-        efecto = "-";
-      }
-      div.append("<div>efecto: " + efecto);
-
-      var elemento = criatura.elemento;
-      if (!elemento) {
-        elemento = "-";
-      }
-      div.append("<div>elemento: " + elemento);
-
-      div.append("<hr>");
-
-      div.append("<div>mayor regeneración: " + criatura.curaMax);
-      div.append("<div>mayor golpe: " + criatura.golpeMax);
-      div.append("<div>muertes: " + criatura.muertes);
-
-      //loadCanvasAspecto(criatura, new createjs.Stage($("#aspecto")));
+      if (!criaturas || !criaturas[id]) return;
+      this.selected = criaturas[id];
+      this.showStatsPanel = true;
     },
     infoBatalla() {
-      const mostrarDatos = this.mostrarDatos;
-      const ordenarGameArea = this.ordenarGameArea;
-
-      $("#gameArea").toggleClass("grid_12");
-      $("#gameArea").toggleClass("grid_8");
-
-      mostrarDatos();
-      setTimeout(function () {
-        ordenarGameArea();
-      }, 500);
+      this.showStatsPanel = !this.showStatsPanel;
     },
     activar(icono) {
       $("#reproduccion div").removeClass("activo");
@@ -854,8 +825,11 @@ export default Vue.extend({
           this.loadingBatalla = false;
         }
       } else {
-        Ticker.setPaused(false);
-        Ticker.setFPS(22);
+        const t = getTicker();
+        if (t) {
+          t.setPaused(false);
+          t.setFPS(22);
+        }
       }
     },
     reproduccionEvents() {
@@ -893,7 +867,8 @@ export default Vue.extend({
     pause() {
       this.activar("rPause");
       this.setSpritesPaused(true);
-      Ticker.setPaused(true);
+      const t = getTicker();
+      if (t) t.setPaused(true);
     },
     mplay() {
       this.batallaTerminada = false;
@@ -904,7 +879,8 @@ export default Vue.extend({
       this.activar("rMPlay");
       this.setSpritesPaused(false);
       this.rBotones();
-      Ticker.setFPS(44);
+      const t = getTicker();
+      if (t) t.setFPS(44);
     },
     mback() {
       this.batallaTerminada = false;
@@ -915,7 +891,8 @@ export default Vue.extend({
       this.activar("rMBack");
       this.setSpritesPaused(false);
       this.rBotones();
-      Ticker.setFPS(44);
+      const t = getTicker();
+      if (t) t.setFPS(44);
     },
     async play1() {
       if (!this.visorBatallasIniciado) {
@@ -933,27 +910,13 @@ export default Vue.extend({
       const oval = this.oval;
       const expandir = this.expandir;
       const grupos = this.grupos;
+      const localSprites = this.spriteArray;
 
       var redFilter = new createjs.ColorFilter(1, 0.5, 0.5, 1);
 
-      // this.click = false;
       var src;
 
-      // var canvas =
-      //   document &&
-      //   document.getElementById("container").getElementsByTagName("canvas")[0];
-      // var stage = new createjs.Stage(canvas);
-
       stage.enableMouseOver();
-
-      $(document).mouseup(function (e) {
-        var container = $("#gameArea");
-        if (container.has(e.target).length === 0) {
-          oval.visible = false;
-          $(".cuerpo").css("display", "none");
-          $("#resultadosBatalla").css("display", "inherit");
-        }
-      });
 
       var image = new Image();
       var i, id, raza, clase;
@@ -1024,7 +987,7 @@ export default Vue.extend({
 
         var sprite = new createjs.SpriteSheet(Animaciones);
         var animation = new createjs.BitmapAnimation(sprite);
-        spriteArray.push(animation);
+        localSprites.push(animation);
 
         if (equipoCapa == 2) {
           sprite.createFilter("red", [redFilter]);
@@ -1207,20 +1170,20 @@ export default Vue.extend({
 
       function eventListener(id, equipo) {
         animation.addEventListener("mousedown", function () {
-          grupos[id].addChildAt(oval, 0);
-          oval.visible = true;
+          if (oval) {
+            grupos[id].addChildAt(oval, 0);
+            oval.visible = true;
+          }
           expandir(id, equipo);
 
-          //stop sprite animations
-          for (var i = 0; i < spriteArray.length; i++) {
-            spriteArray[i].stop();
+          for (var i = 0; i < localSprites.length; i++) {
+            localSprites[i].stop();
           }
 
           stage.update();
 
-          //re-play sprite animations
-          for (var i = 0; i < spriteArray.length; i++) {
-            spriteArray[i].play();
+          for (var i = 0; i < localSprites.length; i++) {
+            localSprites[i].play();
           }
         });
       }
@@ -1387,5 +1350,55 @@ canvas {
 .fin-btn-primary {
   background: #d4a64a;
   color: #1f160c;
+}
+.batalla-stats-panel {
+  margin-top: 12px;
+}
+.batalla-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.batalla-stats-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.batalla-stats-score {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.batalla-subhead {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffd56b;
+  margin-bottom: 6px;
+}
+.batalla-empty {
+  font-size: 13px;
+  color: var(--hk-text-muted);
+}
+.batalla-kill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 4px 0;
+}
+.kill-killer {
+  font-weight: 700;
+  color: #ffd56b;
+}
+.batalla-unit-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
 }
 </style>

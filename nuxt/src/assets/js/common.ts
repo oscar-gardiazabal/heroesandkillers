@@ -424,32 +424,20 @@ export function botonApodo(obj, pagina) {
   apodo.pagina = pagina;
   apodo.id = obj.id;
 }
-$("#botonApodo").click(function () {
-  asignarApodo(apodo.id, $("#nuevoApodo").val(), apodo.pagina);
-});
-
 export function popApodo(nombre) {
-
-  $('#divApodo').dialog({
-    resizable: false,
-    closeOnEscape: false,
-    height: 150,
-    width: 300,
-    title: nombre,
-    modal: true,
-    draggable: true
-  });
-}
-
-$('body').bind('click', function (e) {
-  if (
-    $('#dialog').dialog('isOpen')
-    && !$(e.target).is('.ui-dialog, a')
-    && !$(e.target).closest('.ui-dialog').length
-  ) {
-    $('#dialog').dialog('close');
+  const el: any = $('#divApodo');
+  if (el && typeof el.dialog === "function") {
+    el.dialog({
+      resizable: false,
+      closeOnEscape: false,
+      height: 150,
+      width: 300,
+      title: nombre,
+      modal: true,
+      draggable: true
+    });
   }
-});
+}
 
 export function isCanvasSupported() {
   var elem = document.createElement('canvas');
@@ -567,11 +555,14 @@ export function getMedia(media) {
   }
 }
 
-export function setNivel(cell, xp, old?) {
+export function setNivel(cell: any, xp?: any, old?: any): any {
+  if (arguments.length <= 1) {
+    return Math.round(Math.sqrt(Math.max(0, Number(cell) || 0)));
+  }
   if (cell !== null) {
     if (typeof xp !== 'undefined') {
-      var nivel = Math.round(Math.sqrt(xp));
-      var nivelOld = Math.round(Math.sqrt(old));
+      var nivel = Math.round(Math.sqrt(Math.max(0, Number(xp) || 0)));
+      var nivelOld = Math.round(Math.sqrt(Math.max(0, Number(old) || 0)));
       $(cell).html("<norm>" + nivel + "</norm>");
 
       if (old > -1) {
@@ -625,50 +616,44 @@ export function getApodo(criat, withName?: boolean): string {
   return criat.nombre;
 }
 
-export async function loadImagenes(imagenes) {
-
-  function loader(imagenes, thingToDo, allDone) {
-    if (!imagenes) {
-      return;
-    }
-    if ("undefined" === imagenes.length) {
-      imagenes = [imagenes];
-    }
-
-    var count = imagenes.length;
-
-    var thingToDoCompleted = function (imagenes, i) {
-      count--;
-      if (0 === count) {
-        allDone(imagenes);
-      }
-    };
-
-    for (var i = 0; i < imagenes.length; i++) {
-      thingToDo(imagenes, i, thingToDoCompleted);
-    }
+export async function loadImagenes(imagenes: any) {
+  if (!imagenes) {
+    return [];
   }
-
-  function loadImage(imagenes, i, onComplete) {
-    var onLoad = function (e) {
-      e.target.removeEventListener("load", onLoad);
-
-      onComplete(imagenes, i);
-    };
-    var img = new Image();
-    img.addEventListener("load", onLoad, false);
-    img.src = imagenes[i];
+  const list = Array.isArray(imagenes) ? imagenes.filter(Boolean) : [imagenes];
+  if (!list.length) {
+    return [];
   }
 
   return new Promise((resolve) => {
-    loader(imagenes, loadImage, resolve);
-  })
+    let remaining = list.length;
+    const doneOne = () => {
+      remaining--;
+      if (remaining <= 0) {
+        resolve(list);
+      }
+    };
+
+    for (let i = 0; i < list.length; i++) {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        img.removeEventListener("load", finish);
+        img.removeEventListener("error", finish);
+        doneOne();
+      };
+      const img = new Image();
+      img.addEventListener("load", finish, false);
+      img.addEventListener("error", finish, false);
+      img.src = list[i];
+    }
+  });
 }
 
 export function getFecha(fecha) {
   var date = new Date(fecha * 86400000);
-  var ano = date.getFullYear() + 1900 + "";
-  var anoFinal = ano.slice(ano.length - 2, ano.length);
+  var anoFinal = String(date.getFullYear()).slice(-2);
 
   var mes: number | string = date.getMonth() + 1;
   if (mes < 10) mes = "0" + mes;
@@ -678,36 +663,31 @@ export function getFecha(fecha) {
   return dia + "/" + mes + "/" + anoFinal;
 }
 export function getFechaBySeconds(fecha) {
-  var date = new Date(fecha * 1000);
+  if (!fecha) return "-";
+  var date = new Date(Number(fecha) * 1000);
   var comparar = new Date(date.getTime());
 
-  var dia;
-  var mes;
+  var mes: number | string = date.getMonth() + 1;
+  if (mes < 10) mes = "0" + mes;
+  var dia: number | string = date.getDate();
+  if (dia < 10) dia = "0" + dia;
+
   if (comparar.setHours(0, 0, 0, 0) === new Date().setHours(0, 0, 0, 0)) {
-    var hora = date.getHours();
-    var min = date.getMinutes();
+    var hora: number | string = date.getHours();
+    if (hora < 10) hora = "0" + hora;
+    var min: number | string = date.getMinutes();
+    if (min < 10) min = "0" + min;
     return hora + ":" + min;
-
   } else if (comparar.getFullYear() === new Date().getFullYear()) {
-    mes = date.getMonth() + 1;
-    if (mes < 10)
-      mes = "0" + mes;
-    dia = date.getDate();
-    if (dia < 10)
-      dia = "0" + dia;
-
     return dia + "/" + mes;
   } else {
-    var ano = date.getFullYear() + 1900 + "";
-    var anoFinal = ano.slice(ano.length - 2, ano.length);
-
+    var anoFinal = String(date.getFullYear()).slice(-2);
     return dia + "/" + mes + "/" + anoFinal;
   }
 }
 export function getFechaCompletaBySeconds(seconds) {
   var date = new Date(seconds * 1000);
-  var ano = date.getFullYear() + 1900 + "";
-  var anoFinal = ano.slice(ano.length - 2, ano.length);
+  var anoFinal = String(date.getFullYear()).slice(-2);
 
   var mes: number | string = date.getMonth() + 1;
   if (mes < 10)
@@ -716,7 +696,9 @@ export function getFechaCompletaBySeconds(seconds) {
   var dia: number | string = date.getDate();
   if (dia < 10)
     dia = "0" + dia;
-  var hora = date.getHours();
+  var hora: number | string = date.getHours();
+  if (hora < 10)
+    hora = "0" + hora;
 
   return dia + "." + mes + "." + anoFinal + " - " + hora + ":00";
 }
@@ -751,11 +733,6 @@ export function atr(atr) {
   }
   return atr;
 }
-
-$(".icono").click(function (el) {
-  $(".icono").css("color", "inherit");
-  $(el).css("color", "gold");
-});
 
 export function getIndexById(id, array) {
   for (var i = 0; i < array.length; i++) {

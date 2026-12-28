@@ -45,6 +45,7 @@ function parseArgs(argv) {
     aab: null,
     assignVersionCode: null,
     track: "internal",
+    releaseStatus: "draft",
     ipa: null,
     version: "1.0",
     build: "1",
@@ -58,6 +59,7 @@ function parseArgs(argv) {
     else if (arg.startsWith("--aab=")) opts.aab = arg.slice("--aab=".length);
     else if (arg.startsWith("--assign-version-code=")) opts.assignVersionCode = arg.slice("--assign-version-code=".length);
     else if (arg.startsWith("--track=")) opts.track = arg.slice("--track=".length);
+    else if (arg.startsWith("--status=")) opts.releaseStatus = arg.slice("--status=".length);
     else if (arg.startsWith("--ipa=")) opts.ipa = arg.slice("--ipa=".length);
     else if (arg.startsWith("--version=")) opts.version = arg.slice("--version=".length);
     else if (arg.startsWith("--build=")) opts.build = arg.slice("--build=".length);
@@ -252,6 +254,9 @@ async function syncGooglePlay(meta, opts) {
     }
 
     if (targetVersionCode) {
+      const releaseStatus = ["draft", "completed", "inProgress", "halted"].includes(opts.releaseStatus)
+        ? opts.releaseStatus
+        : "draft";
       await fetchJson(`${apiBase}/edits/${editId}/tracks/${encodeURIComponent(opts.track)}`, {
         method: "PUT",
         headers: { ...authHeaders, "Content-Type": "application/json" },
@@ -260,12 +265,12 @@ async function syncGooglePlay(meta, opts) {
           releases: [
             {
               versionCodes: [targetVersionCode],
-              status: "draft",
+              status: releaseStatus,
             },
           ],
         }),
       });
-      console.log(`  ✓ Assigned versionCode=${targetVersionCode} to track "${opts.track}" (status=draft)`);
+      console.log(`  ✓ Assigned versionCode=${targetVersionCode} to track "${opts.track}" (status=${releaseStatus})`);
     }
 
     if (opts.dryRun) {
@@ -527,13 +532,25 @@ async function syncAppStoreConnect(meta, opts) {
   const appId = meta.ascAppId;
   const appData = await ascRequest("GET", `/apps/${appId}?include=appInfos,appStoreVersions`);
   const included = appData.included || [];
-  const appInfo = included.find((x) => x.type === "appInfos");
+  const EDITABLE_STATES = new Set([
+    "PREPARE_FOR_SUBMISSION",
+    "DEVELOPER_REJECTED",
+    "REJECTED",
+    "METADATA_REJECTED",
+    "WAITING_FOR_REVIEW",
+    "INVALID_BINARY",
+  ]);
+  const appInfos = included.filter((x) => x.type === "appInfos");
+  const appInfo =
+    appInfos.find((x) => x.attributes && EDITABLE_STATES.has(x.attributes.appStoreState)) ||
+    appInfos.find((x) => x.attributes && x.attributes.appStoreState !== "READY_FOR_SALE") ||
+    appInfos[0];
   const versionObj = included.find(
-    (x) => x.type === "appStoreVersions" && x.attributes && x.attributes.appStoreState === "PREPARE_FOR_SUBMISSION"
+    (x) => x.type === "appStoreVersions" && x.attributes && EDITABLE_STATES.has(x.attributes.appStoreState)
   );
 
   if (!appInfo || !versionObj) {
-    throw new Error("Missing appInfo or editable PREPARE_FOR_SUBMISSION version in App Store Connect");
+    throw new Error("Missing editable appInfo or appStoreVersion in App Store Connect");
   }
   console.log(`App ${appId} | Version ${versionObj.attributes.versionString} (${versionObj.id})`);
 

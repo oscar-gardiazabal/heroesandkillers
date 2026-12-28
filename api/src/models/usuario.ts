@@ -48,8 +48,11 @@ const schema = {
 }
 
 const UserModel = dynamoose.model("hak_usuarios", new dynamoose.Schema(schema, { timestamps: true }), {
-  // update: true, //BUGGED
-  // create: true
+  create: process.env.NODE_ENV !== "production",
+  waitForActive: {
+    enabled: false,
+    check: { timeout: 180000, frequency: 1000 },
+  },
 });
 
 export default UserModel

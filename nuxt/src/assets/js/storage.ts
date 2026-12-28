@@ -91,11 +91,11 @@ getLocalForage().then(async function (localForage) {
     }
 
     // DATA KEYS
-    if (!/-time$/.test(key)) {
+    if (!/-time$/.test(key) && !/-edited$/.test(key)) {
       const expiration = key + "-time";
 
       // CLEAN NOT EXPIRATION DATA KEYS
-      if (!keys.indexOf(expiration)) {
+      if (keys.indexOf(expiration) === -1) {
         await removeItem(key);
         continue;
       }

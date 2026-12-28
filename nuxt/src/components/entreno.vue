@@ -30,7 +30,8 @@
 
         <v-slider
           v-model="entreno[atr]"
-          :tick-labels="[1, 2, 3, 4, 5]"
+          :tick-labels="['0', '1', '2', '3', '4']"
+          min="0"
           max="4"
           step="1"
           ticks="always"
@@ -54,11 +55,21 @@ import { API_URL } from "@/assets/js/utils";
 
 import perfilStore from "@/store/perfil";
 
+const DEFAULT_ENTRENO = {
+  fuerza: 2,
+  magia: 2,
+  agilidad: 2,
+  reflejos: 2,
+  constitucion: 2,
+  defensa: 2,
+  reaccion: 1,
+};
+
 export default Vue.extend({
   name: "Entreno",
   data() {
     const data = {
-      entreno: {},
+      entreno: Object.assign({}, DEFAULT_ENTRENO) as Record<string, number>,
       atrs: [
         "fuerza",
         "magia",
@@ -73,23 +84,23 @@ export default Vue.extend({
   },
   computed: {
     perfil: () => perfilStore.perfil,
-    entrenoPerfil(): any[] | undefined {
+    entrenoPerfil(): Record<string, number> | undefined {
       const perfil = this.perfil;
-      if (!perfil) return;
-
-      const json = perfil.entreno;
-      if (!json) return;
-
-      return JSON.parse(json);
+      if (!perfil || !perfil.entreno) return;
+      try {
+        const parsed = JSON.parse(perfil.entreno);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return Object.assign({}, DEFAULT_ENTRENO, parsed);
+        }
+      } catch (_) {}
+      return undefined;
     },
     puntos(): number {
       const entreno = this.entreno;
-
       let puntos = 0;
-      for (const attr in entreno) {
-        puntos += entreno[attr];
+      for (const attr of this.atrs) {
+        puntos += Number(entreno[attr]) || 0;
       }
-
       return puntos;
     },
   },
@@ -98,19 +109,21 @@ export default Vue.extend({
       immediate: true,
       handler(entrenoPerfil): void {
         if (entrenoPerfil) {
-          this.entreno = entrenoPerfil;
+          this.entreno = Object.assign({}, DEFAULT_ENTRENO, entrenoPerfil);
         }
       },
     },
   },
   methods: {
     async asignarEntreno(): Promise<void> {
-      const entreno = this.entreno;
-      const entrenoJSON = JSON.stringify(entreno);
-      await axios.post(API_URL + "/usuarios/me", {
+      const entrenoJSON = JSON.stringify(this.entreno);
+      const response = await axios.post(API_URL + "/usuarios/me", {
         entreno: entrenoJSON,
       });
-
+      if (!response) return;
+      if (perfilStore.perfil) {
+        Vue.set(perfilStore.perfil, "entreno", entrenoJSON);
+      }
       swal(this.$t("common.done"), "", "success");
     },
   },

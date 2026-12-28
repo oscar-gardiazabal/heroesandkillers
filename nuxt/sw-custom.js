@@ -30,14 +30,20 @@ self.addEventListener("push", function (e) {
   }
 
   if (e.data) {
-    // console.log("sw listen push e.data", e.data);
-    const msg = e.data.json();
-    console.log("sw listen push msg", msg);
+    let msg = {};
+    try {
+      msg = e.data.json() || {};
+    } catch (_) {
+      msg = { title: "Heroes & Killers", body: e.data.text() };
+    }
 
-    e.waitUntil(registration.showNotification(msg.title, {
-      body: msg.body,
-      icon: msg.icon,
-      actions: msg.actions
+    e.waitUntil(registration.showNotification(msg.title || "Heroes & Killers", {
+      body: msg.body || "",
+      icon: msg.icon || "/icon.png",
+      actions: msg.actions,
+      data: {
+        url: msg.url || "/"
+      }
     }));
   }
 });
@@ -45,14 +51,11 @@ self.addEventListener("push", function (e) {
 //https://stackoverflow.com/questions/39418545/chrome-push-notification-how-to-open-url-adress-after-click
 self.addEventListener("notificationclick", function (event) {
   const clients = self.clients;
-  console.log("notificationclick", event, event.notification, event.notification.data);
-
-  const url = event.notification.data.url;
+  const url = event.notification && event.notification.data && event.notification.data.url;
+  event.notification.close();
   if (!url) {
     return;
   }
-
-  event.notification.close(); // Android needs explicit close.
   event.waitUntil(
     clients.matchAll({ type: "window" }).then(windowClients => {
       // Check if there is already a window/tab open with the target URL

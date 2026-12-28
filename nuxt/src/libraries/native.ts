@@ -163,18 +163,41 @@ export function initNativeBridge(options: {
     }, 150);
   }
 
+  const browserPlugin = getPlugin("Browser");
+  if (browserPlugin && typeof browserPlugin.addListener === "function") {
+    browserPlugin.addListener("browserFinished", () => {
+      if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new CustomEvent("hk:browser-finished"));
+      }
+    });
+  }
+
   const appPlugin = getPlugin("App");
   if (!appPlugin || typeof appPlugin.addListener !== "function") return;
 
-  appPlugin.addListener("appUrlOpen", async (event: { url?: string }) => {
-    const url = event && event.url ? String(event.url) : "";
+  const handleAuthDeepLink = async (rawUrl?: string) => {
+    const url = rawUrl ? String(rawUrl) : "";
     if (!url) return;
-
     const params = extractQueryParams(url);
     if (params.access_token) {
       await closeExternalBrowser();
       await options.onAuthToken(params.access_token, params.redirect);
     }
+  };
+
+  if (typeof appPlugin.getLaunchUrl === "function") {
+    appPlugin
+      .getLaunchUrl()
+      .then((launch: { url?: string } | undefined) => {
+        if (launch && launch.url) {
+          return handleAuthDeepLink(launch.url);
+        }
+      })
+      .catch(() => {});
+  }
+
+  appPlugin.addListener("appUrlOpen", async (event: { url?: string }) => {
+    await handleAuthDeepLink(event && event.url);
   });
 
   if (isAndroidNative()) {

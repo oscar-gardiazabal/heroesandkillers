@@ -5,7 +5,7 @@ import CriaturaModel from "@/models/criatura";
 import UsuarioModel from "@/models/usuario";
 import { crearCriaturaMazmorra } from "@/services/criaturas";
 
-const AUCTION_TTL_MS = 24 * 60 * 60 * 1000;
+export const AUCTION_TTL_MS = 24 * 60 * 60 * 1000;
 const MIN_DUNGEON_AUCTIONS = 10;
 
 export async function seedMazmorras(count = MIN_DUNGEON_AUCTIONS) {
@@ -17,6 +17,7 @@ export async function seedMazmorras(count = MIN_DUNGEON_AUCTIONS) {
     criaturaData.id = criaturaId;
     criaturaData.precio = precio;
     criaturaData.usuario = "mazmorras";
+    criaturaData.esAcademia = 0;
 
     const criaturaDoc = await CriaturaModel.create(criaturaData);
     const criatura = criaturaDoc.toJSON() as any;
@@ -31,6 +32,7 @@ export async function seedMazmorras(count = MIN_DUNGEON_AUCTIONS) {
       precio,
       pujas: "0," + precio + ";",
       pujaMax: 0,
+      escrowed: 1,
     });
     const traspaso = traspasoDoc.toJSON() as any;
     traspaso.id = traspaso.id || traspasoId;
@@ -57,7 +59,7 @@ export async function resolveExpiredAuctionsAndRestock(): Promise<{
   seeded: number;
 }> {
   const nowMs = Date.now();
-  const traspasos = ((await TraspasoModel.scan().exec()) || []) as any[];
+  const traspasos = ((await TraspasoModel.scan().all().exec()) || []) as any[];
   let activeCount = 0;
   let resolved = 0;
 
@@ -76,30 +78,39 @@ export async function resolveExpiredAuctionsAndRestock(): Promise<{
     const buyerId = traspaso.comprador;
     const sellerId = traspaso.vendedor;
     const finalPrice = Number(traspaso.pujaMax || 0);
+    const baseValor = Number(traspaso.valor || 50);
+    const isEscrowed = Number(traspaso.escrowed || 0) === 1;
     let transferred = false;
 
     if (buyerId && finalPrice > 0) {
       try {
         const buyerDoc = await UsuarioModel.get(buyerId);
         const buyer = buyerDoc && (buyerDoc.toJSON() as any);
-        if (buyer && (buyer.oro || 0) >= finalPrice) {
-          await UsuarioModel.update(
-            { id: buyerId },
-            { oro: (buyer.oro || 0) - finalPrice }
-          );
-          if (sellerId && sellerId !== "mazmorras") {
+        const canSettle = buyer && (isEscrowed || (Number(buyer.oro) || 0) >= finalPrice);
+        if (canSettle) {
+          if (!isEscrowed) {
+            await UsuarioModel.update(
+              { id: buyerId },
+              { oro: (Number(buyer.oro) || 0) - finalPrice }
+            );
+          }
+
+          // Human sellers already received baseValor upfront when listing; only pay surplus above baseValor.
+          const surplus = Math.max(0, finalPrice - baseValor);
+          if (sellerId && sellerId !== "mazmorras" && surplus > 0) {
             const sellerDoc = await UsuarioModel.get(sellerId);
             const seller = sellerDoc && (sellerDoc.toJSON() as any);
             if (seller) {
               await UsuarioModel.update(
                 { id: sellerId },
-                { oro: (seller.oro || 0) + finalPrice }
+                { oro: (Number(seller.oro) || 0) + surplus }
               );
             }
           }
+
           await CriaturaModel.update(
             { id: traspaso.criatura },
-            { usuario: buyerId }
+            { usuario: buyerId, esAcademia: 0 }
           );
           transferred = true;
         }
@@ -108,7 +119,7 @@ export async function resolveExpiredAuctionsAndRestock(): Promise<{
       }
     }
 
-    if (!transferred && sellerId === "mazmorras") {
+    if (!transferred) {
       try {
         await CriaturaModel.delete({ id: traspaso.criatura });
       } catch (_) {}

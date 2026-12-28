@@ -19,6 +19,9 @@ const perfilStore = new Vue({
   data() {
     const data = {
       ligaRefreshKey: 0,
+      equipoRefreshKey: 0,
+      mensajesRefreshKey: 0,
+      perfilRefreshKey: 0,
       usernameOverride: "" as string,
       usernameDialog: {
         model: false,
@@ -113,9 +116,31 @@ const perfilStore = new Vue({
       }
       return { ok: true };
     },
+    refreshPerfil(): void {
+      this.perfilRefreshKey += 1;
+      const ac = (this as any).$asyncComputed;
+      if (ac && ac.perfil && typeof ac.perfil.update === "function") {
+        ac.perfil.update();
+      }
+    },
+    refreshEquipo(): void {
+      this.equipoRefreshKey += 1;
+      const ac = (this as any).$asyncComputed;
+      if (ac && ac.equipo && typeof ac.equipo.update === "function") {
+        ac.equipo.update();
+      }
+    },
+    refreshMensajes(): void {
+      this.mensajesRefreshKey += 1;
+      const ac = (this as any).$asyncComputed;
+      if (ac && ac.mensajes && typeof ac.mensajes.update === "function") {
+        ac.mensajes.update();
+      }
+    },
   },
   asyncComputed: {
     async perfil(): Promise<any> {
+      void this.perfilRefreshKey;
       if (!process.client) return;
       const me = usersStore.me;
       if (!me || !me.id) return;
@@ -123,6 +148,7 @@ const perfilStore = new Vue({
       return response && response.data;
     },
     async mensajes(): Promise<any[]> {
+      void this.mensajesRefreshKey;
       if (!process.client) return [];
       const me = usersStore.me;
       if (!me || !me.id) return [];
@@ -130,9 +156,12 @@ const perfilStore = new Vue({
       return (response && response.data) || [];
     },
     async equipo(): Promise<Criatura[] | undefined> {
+      void this.equipoRefreshKey;
+      if (!process.client) return;
+      const me = usersStore.me;
       const usuarioId = this.usuarioId;
-      if (!usuarioId) return;
-      const response = await axios.get(API_URL + "/criaturas/usuario/" + usuarioId);
+      if (!me || !me.id || !usuarioId) return;
+      const response = await axios.get(API_URL + "/criaturas/usuario");
       return response && response.data;
     },
   }

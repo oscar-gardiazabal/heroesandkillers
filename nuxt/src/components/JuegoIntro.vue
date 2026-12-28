@@ -34,8 +34,8 @@
 
           <div class="intro-hero-actions">
             <button type="button" class="intro-cta-primary" @click="$emit('login')">
-              <v-icon small>mdi-google</v-icon>
-              <span>{{ $t("intro.playGoogle") }}</span>
+              <v-icon small>{{ isIOS ? "mdi-sword-cross" : "mdi-google" }}</v-icon>
+              <span>{{ isIOS ? $t("intro.playNow") : $t("intro.playGoogle") }}</span>
             </button>
             <nuxt-link to="/mazmorras" class="intro-cta-secondary">
               <v-icon small>mdi-gavel</v-icon>
@@ -184,8 +184,8 @@
 
           <div class="intro-footer-actions">
             <button type="button" class="intro-cta-primary" @click="$emit('login')">
-              <v-icon small>mdi-google</v-icon>
-              <span>{{ $t("intro.playGoogle") }}</span>
+              <v-icon small>{{ isIOS ? "mdi-sword-cross" : "mdi-google" }}</v-icon>
+              <span>{{ isIOS ? $t("intro.playNow") : $t("intro.playGoogle") }}</span>
             </button>
             <nuxt-link to="/mazmorras" class="intro-cta-secondary">
               <v-icon small>mdi-gavel</v-icon>
@@ -225,9 +225,18 @@
 <script lang="ts">
 import Vue from "@/libraries/vue";
 import localesStore from "@/store/locales";
+import { isIOSNative } from "@/libraries/native";
 
 export default Vue.extend({
   name: "JuegoIntro",
+  data() {
+    return {
+      isIOS: false,
+    };
+  },
+  mounted() {
+    this.isIOS = isIOSNative();
+  },
   computed: {
     heroStats(): Array<{ value: string; label: string }> {
       return [

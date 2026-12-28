@@ -16,15 +16,5 @@ export async function loadTiempo(nombreId: string) {
 }
 
 export async function createTiempo(nombreId: string) {
-
-  const tiempos = await TiempoModel.scan({ nombreId }).exec();
-  let tiempo: any = tiempos.length && tiempos[0];
-
-  if (!tiempo) {
-    tiempo = await TiempoModel.create({ nombreId })
-  } else {
-    console.log("El tiempo ya existe");
-  }
-
-  return tiempo;
+  return loadTiempo(nombreId);
 }

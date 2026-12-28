@@ -37,11 +37,8 @@ const config = {
   buildModules: [
     '@nuxtjs/localforage',
     "@nuxt/typescript-build",
-    // '@nuxtjs/eslint-config-typescript',
-    // https://github.com/logaretm/nuxt-serverless-demo/blob/master/nuxt.config.js
     "@nuxtjs/pwa",
-    "@nuxtjs/vuetify",
-    '@nuxtjs/google-analytics'
+    "@nuxtjs/vuetify"
   ],
   vuetify: {
     defaultAssets: false,
@@ -62,7 +59,6 @@ const config = {
     },
     treeShake: isProduction || isHotfix || isBeta
   },
-  googleAnalytics: { id: 'UA-55973471-8' },
   build: {
     analyze: false,
     hardSource: false,
@@ -125,8 +121,7 @@ const config = {
     ],
     script: [
       { src: '/images.js' },
-      // { src: 'https://code.createjs.com/easeljs-0.6.1.min.js' },
-      { src: 'https://code.createjs.com/easeljs-0.7.1.min.js' },
+      { src: '/easeljs.min.js' },
       { src: '/Filter.js' },
       { src: '/ColorFilter.js' },
       { src: '/FilteredSprite.js' },

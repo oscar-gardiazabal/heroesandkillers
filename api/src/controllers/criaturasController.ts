@@ -1,3 +1,4 @@
+import * as dynamoose from 'dynamoose';
 import express from 'express';
 
 import { getCriaturasUsuario, crearCriatura, getAcademiaUsuario } from "@/services/criaturas";
@@ -14,17 +15,14 @@ router.get("/usuario", async function (req, res) {
   if (!user) return res.status(401).end("!user");
 
   const usuarioId = await ensureUsuarioId(user);
-
   let equipo = await getCriaturasUsuario(usuarioId);
 
-  // FIX
   if (equipo && !equipo.length) {
-    const promises: any[] = [];
+    const promises: Promise<any>[] = [];
     for (let j = 0; j < 10; j++) {
       promises.push(crearCriatura(usuarioId));
     }
     await Promise.all(promises);
-
     equipo = await getCriaturasUsuario(usuarioId);
   }
 
@@ -33,21 +31,24 @@ router.get("/usuario", async function (req, res) {
 
 router.get("/usuario/:usuarioId", async function (req, res) {
   const usuarioId = req.params.usuarioId;
+  const targetUser = await UsuarioModel.get(usuarioId);
+  if (!targetUser) {
+    return res.send([]);
+  }
 
   let equipo = await getCriaturasUsuario(usuarioId);
 
-  // FIX
   if (equipo && !equipo.length) {
-    const promises: any[] = [];
+    const promises: Promise<any>[] = [];
     for (let j = 0; j < 10; j++) {
       promises.push(crearCriatura(usuarioId));
     }
     await Promise.all(promises);
-
     equipo = await getCriaturasUsuario(usuarioId);
   }
 
-  for (const criatura of equipo) {
+  const redacted = equipo.map((raw: any) => {
+    const criatura = Object.assign({}, raw);
     delete criatura.usuario;
     delete criatura.fuerza;
     delete criatura.magia;
@@ -58,9 +59,10 @@ router.get("/usuario/:usuarioId", async function (req, res) {
     delete criatura.reaccion;
     criatura.xp = 0;
     criatura.evolucion = "";
-  }
+    return criatura;
+  });
 
-  res.send(equipo);
+  res.send(redacted);
 });
 
 router.get("/academia/usuario", async function (req, res) {
@@ -73,45 +75,72 @@ router.get("/academia/usuario", async function (req, res) {
 });
 
 router.post("/vender/:criaturaId", async function (req, res) {
-  console.log("vender")
-
   const user = req.user;
   if (!user) return res.status(401).end("!user");
 
   const usuarioId = await ensureUsuarioId(user);
-  const criaturas = await CriaturaModel.query({ usuario: usuarioId }).exec();
-  if (criaturas.length < 6) throw "No puedes tener menos de 5 criaturas!";
-
   const criaturaId = req.params.criaturaId;
-  const criatura: Criatura = await CriaturaModel.get(criaturaId) as any;
-  if (criatura.usuario != usuarioId) throw "Ya no eres dueño de esa criatura"
+  const criaturaDoc = await CriaturaModel.get(criaturaId);
+  if (!criaturaDoc) {
+    return res.status(404).send("Criatura no encontrada");
+  }
+  const criatura = criaturaDoc.toJSON() as Criatura;
+  if (criatura.usuario !== usuarioId) {
+    return res.status(403).send("Ya no eres dueño de esa criatura");
+  }
+  if (Number((criatura as any).esAcademia || 0) === 1) {
+    return res.status(400).send("No puedes vender criaturas de la academia");
+  }
 
-  const usuario: Usuario = await UsuarioModel.get(usuarioId) as any;
-  if (!usuario) throw "!usuario";
+  const mainSquad = await getCriaturasUsuario(usuarioId);
+  if (mainSquad.length < 6) {
+    return res.status(400).send("No puedes tener menos de 5 criaturas");
+  }
 
-  const date = new Date();
-  date.setDate(date.getDate() + 3);
+  const usuarioDoc = await UsuarioModel.get(usuarioId);
+  if (!usuarioDoc) {
+    return res.status(404).send("Usuario no encontrado");
+  }
+  const usuario = usuarioDoc.toJSON() as Usuario;
 
-  const precio = criatura.precio || 50
+  try {
+    await CriaturaModel.update(
+      { id: criatura.id },
+      { usuario: "traspaso" },
+      { condition: new dynamoose.Condition().where("usuario").eq(usuarioId) } as any
+    );
+  } catch (_) {
+    return res.status(409).send("Ya no eres dueño de esa criatura");
+  }
 
-  console.log("traspaso create", criaturaId)
+  const precio = Math.max(50, Number(criatura.precio) || 50);
+
   await TraspasoModel.create({
     criatura: criaturaId,
     vendedor: usuarioId,
     valor: precio,
-    precio: precio || 50,
+    precio,
     pujas: "0," + precio + ";",
-    pujaMax: 0
+    pujaMax: 0,
+    escrowed: 1,
   });
 
-  console.log("criatura update", criatura.id)
-  await CriaturaModel.update({ id: criatura.id }, { $REMOVE: ["usuario"] });
+  const userUpdate: Record<string, any> = {
+    oro: (Number(usuario.oro) || 0) + precio,
+  };
+  if (usuario.alin && typeof usuario.alin === "string" && usuario.alin.indexOf(criaturaId) !== -1) {
+    try {
+      const parsed = JSON.parse(usuario.alin);
+      if (Array.isArray(parsed)) {
+        userUpdate.alin = JSON.stringify(parsed.filter((e: any) => e && e.id !== criaturaId));
+      } else if (parsed && typeof parsed === "object") {
+        delete parsed[criaturaId];
+        userUpdate.alin = JSON.stringify(parsed);
+      }
+    } catch (_) {}
+  }
 
-  console.log("usuario update", usuarioId)
-  const response = await UsuarioModel.update({ id: usuarioId }, {
-    oro: (usuario.oro || 0) + precio
-  });
-
+  const response = await UsuarioModel.update({ id: usuarioId }, userUpdate);
   res.send(response);
 });
 

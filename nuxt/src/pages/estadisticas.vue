@@ -23,7 +23,9 @@
           </td>
           <td style="text-align: right">{{ puntosValue(item.puntos) }}</td>
           <td style="text-align: right">{{ wlValue(item.puntos) }}</td>
-          <td style="text-align: right">{{ item.oro || 0 }}</td>
+          <td style="text-align: right">
+            {{ item.id === usuarioId ? ownGold : "-" }}
+          </td>
           <td style="text-align: center">
             <v-btn icon small :to="'/contacto/' + item.id" :title="$t('league.viewClub')">
               <v-icon small>mdi-eye</v-icon>
@@ -53,6 +55,9 @@ export default Vue.extend({
     usuarioId(): string | undefined {
       return perfilStore.perfil && perfilStore.perfil.id;
     },
+    ownGold(): number {
+      return (perfilStore.perfil && perfilStore.perfil.oro) || 0;
+    },
     headers(): any[] {
       return [
         { text: this.$t("league.pos"), value: "posicion", align: "center" },
@@ -66,15 +71,21 @@ export default Vue.extend({
     },
   },
   async mounted() {
-    this.loading = true;
-    try {
-      const response = await axios.get(API_URL + "/usuarios/ranking");
-      this.ranking = (response && response.data) || [];
-    } finally {
-      this.loading = false;
-    }
+    await this.loadRanking();
+  },
+  async activated() {
+    await this.loadRanking();
   },
   methods: {
+    async loadRanking() {
+      this.loading = true;
+      try {
+        const response = await axios.get(API_URL + "/usuarios/ranking");
+        this.ranking = (response && response.data) || [];
+      } finally {
+        this.loading = false;
+      }
+    },
     puntosValue(puntos?: string): string {
       return String(puntos || "0,0-0").split(",")[0] || "0";
     },

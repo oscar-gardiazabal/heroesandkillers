@@ -14,7 +14,7 @@ function loadEnvFile(envPath) {
     const eq = line.indexOf("=");
     if (eq === -1) continue;
     const k = line.slice(0, eq).trim();
-    const v = line.slice(eq + 1).trim();
+    const v = line.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, "$2");
     if (k && !(k in process.env)) {
       process.env[k] = v;
     }

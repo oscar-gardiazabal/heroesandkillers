@@ -21,30 +21,39 @@ AWS.config.update(awsConfig);
 const app = express();
 app.set("trust proxy", true);
 
-// app.use(bodyParser.urlencoded({ extended: false }));
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+  res.header(
+    "Access-Control-Allow-Headers",
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization, cache-control, Pragma, Expires, If-None-Match"
+  );
+  res.header("Access-Control-Expose-Headers", "Authorization");
+  if (req.method === "OPTIONS") {
+    return res.status(200).end();
+  }
+  next();
+});
+
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(bodyParser.json());
 
-// app.use(cors({
-//   // allowedHeaders: "*"
-//   allowedHeaders: "Content-Type,Authorization,cache-control" //IE11:
-// }));
-
-// // CORS
-// // http://johnzhang.io/options-request-in-express
-// app.use(function (req, res, next) {
-//   if ('OPTIONS' === req.method) return res.send(200);
-//   next();
-// });
-
-// // https://stackoverflow.com/questions/20429592/no-cache-in-node-js-server
-// app.use(function (req, res, next) {
-//   res.header('cache-control', 'private, no-cache, no-store, must-revalidate');
-//   res.header('Expires', '-1');
-//   res.header('Pragma', 'no-cache');
-//   next();
-// });
-
 app.use(routes);
+
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  void next;
+  const status = Number(err && (err.status || err.statusCode)) || 500;
+  if (status >= 500) {
+    console.error("Unhandled API error:", err && err.message ? err.message : err);
+  }
+  if (res.headersSent) {
+    return;
+  }
+  const message =
+    status < 500 && err && typeof err.message === "string"
+      ? err.message
+      : "Internal server error";
+  res.status(status).json({ error: message });
+});
 
 export default app;

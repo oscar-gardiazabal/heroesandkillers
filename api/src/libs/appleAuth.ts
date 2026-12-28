@@ -98,7 +98,10 @@ function getAllowedAudiences(): string[] {
     .filter(Boolean);
 }
 
-export async function verifyAppleIdentityToken(identityToken: string): Promise<VerifiedAppleToken> {
+export async function verifyAppleIdentityToken(
+  identityToken: string,
+  expectedNonce?: string
+): Promise<VerifiedAppleToken> {
   if (!identityToken || typeof identityToken !== "string") {
     throw new Error("Missing identityToken");
   }
@@ -136,8 +139,20 @@ export async function verifyAppleIdentityToken(identityToken: string): Promise<V
     throw new Error("Invalid Apple issuer");
   }
   const allowedAudiences = getAllowedAudiences();
-  if (!payload.aud || allowedAudiences.indexOf(String(payload.aud)) === -1) {
+  const tokenAudiences = Array.isArray(payload.aud)
+    ? payload.aud.map((a: any) => String(a))
+    : payload.aud
+      ? [String(payload.aud)]
+      : [];
+  if (!tokenAudiences.some((aud) => allowedAudiences.indexOf(aud) !== -1)) {
     throw new Error("Invalid Apple audience");
+  }
+  if (expectedNonce) {
+    const tokenNonce = typeof payload.nonce === "string" ? payload.nonce : "";
+    const hashedExpected = crypto.createHash("sha256").update(expectedNonce).digest("hex");
+    if (tokenNonce !== expectedNonce && tokenNonce !== hashedExpected) {
+      throw new Error("Invalid Apple nonce");
+    }
   }
   if (!payload.exp || Number(payload.exp) * 1000 <= Date.now()) {
     throw new Error("Expired Apple token");

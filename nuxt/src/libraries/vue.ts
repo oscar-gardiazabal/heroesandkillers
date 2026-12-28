@@ -4,7 +4,7 @@ import AsyncComputed from "vue-async-computed";
 import { capitalize, formatNumber, formatPrice } from "@/assets/js/utils";
 
 Vue.config.productionTip = false;
-Vue.config.devtools = true; //DEBUG
+Vue.config.devtools = process.env.NODE_ENV === "development";
 // Vue.config.performance = true; //DEBUG
 
 Vue.use(AsyncComputed, {

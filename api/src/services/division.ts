@@ -23,70 +23,50 @@ export async function getDivisiones(): Promise<number> {
 }
 
 export async function numSubDivisiones(): Promise<number> {
-  const divisiones = await DivisionModel.scan().attributes(["division"]).exec();
-  const divisionesArr = divisiones.map(d => d.division);
-  return Math.max(...divisionesArr);
+  const divisiones = await DivisionModel.scan().attributes(["division"]).all().exec();
+  const divisionesArr = (divisiones || [])
+    .map((d: any) => Number(d.division))
+    .filter((n: number) => Number.isFinite(n) && n > 0);
+  return divisionesArr.length ? Math.max(...divisionesArr) : 1;
 }
 
 export function posicion0Division(division: number): number {
   let posRelativa = 1;
   for (let i = 0; i < division - 1; i++) {
-    posRelativa = posRelativa - (leagueUsers * (Math.pow(subDiv, i)));
+    posRelativa = posRelativa + leagueUsers * Math.pow(subDiv, i);
   }
   return posRelativa;
 }
 
-export function divisionAbsolutaByPosicion(posicion: number) {
-  let division = 0;
-  let superior = true;
-  let resultado = 0;
-
-  while (superior == true) {
+export function divisionAbsolutaByPosicion(posicion: number): number {
+  let division = 1;
+  let acumulado = leagueUsers;
+  while (acumulado < posicion) {
     division++;
-
-    for (let i = 0; i < division; i++) {
-      resultado = leagueUsers * (Math.pow(subDiv, i));
-    }
-
-    if (resultado >= posicion) {
-      superior = false;
-    }
+    acumulado += leagueUsers * Math.pow(subDiv, division - 1);
   }
   return division;
 }
 
 export function numUsuariosDivision(division: number) {
-  return leagueUsers * (Math.pow(subDiv, division - 1));
+  return leagueUsers * Math.pow(subDiv, Math.max(0, division - 1));
 }
 
 export async function subDivision(division: number, posRelativa: number): Promise<Division> {
-
-  let subDivision: number;
-  const posLista = ((posRelativa - 1) / Math.pow(subDiv, division - 1));
-  const subDivisionRelativa = (posRelativa - posLista * Math.pow(subDiv, division - 1));
-
-  let subDivisionesAnteriores = 0;
-  for (let i = 1; i < division; i++) {
-    subDivisionesAnteriores = subDivisionesAnteriores + Math.pow(subDiv, i - 1);
-  }
-
-  if (subDivisionesAnteriores > 0) {
-    subDivision = subDivisionesAnteriores + subDivisionRelativa;
-  } else {
-    subDivision = 1;
-  }
-
-  return await getDivision(subDivision);
+  const numSub = Math.pow(subDiv, Math.max(0, division - 1));
+  const idx = Math.max(0, Math.floor(posRelativa));
+  const subRelativa = (idx % numSub) + 1;
+  const anteriores = subDivisionesAnteriores(division);
+  const subId = anteriores > 0 ? anteriores + subRelativa : 1;
+  return await getDivision(subId);
 }
 
 export function posicionAbsoluta(divisionRelativa: number, posicionLiga: number): number {
-
   let division = 0;
   let resultado = 0;
   let posicion = 0;
   let siguiente = true;
-  while (siguiente == true) {
-
+  while (siguiente) {
     if (resultado + Math.pow(subDiv, division) >= divisionRelativa) {
       siguiente = false;
     } else {
@@ -104,25 +84,15 @@ export function posicionAbsoluta(divisionRelativa: number, posicionLiga: number)
 }
 
 export function subDivisiones(division: number): number {
-  let subDivisionesAnteriores = 0;
-  for (let i = 1; i <= division; i++) {
-    subDivisionesAnteriores = subDivisionesAnteriores + Math.pow(subDiv - 1, i - 1);
-  }
-  return subDivisionesAnteriores;
+  return Math.pow(subDiv, Math.max(0, division - 1));
 }
 
 export function divisionAbsoluta(subdivision: number): number {
-  let division = 0;
-  let resultado = 0;
-  let siguiente = true;
-
-  while (siguiente) {
+  let division = 1;
+  let acumulado = 1;
+  while (acumulado < subdivision) {
     division++;
-    if (resultado + Math.pow(subDiv, division) > subdivision) {
-      siguiente = false;
-    } else {
-      resultado = resultado + Math.pow(subDiv, division);
-    }
+    acumulado += Math.pow(subDiv, division - 1);
   }
   return division;
 }
@@ -142,11 +112,13 @@ export function subDivisionesAnteriores(divAbs: number): number {
 }
 
 export async function checkDivision(div: number, usuarios: number): Promise<void> {
-  if (usuarios > 0 && usuarios < leagueUsers) {
+  await getDivision(div);
+  if (usuarios >= 0 && usuarios < leagueUsers) {
     const add = leagueUsers - usuarios;
+    const creaturePromises: Promise<any>[] = [];
 
     for (let i = 0; i < add; i++) {
-      const posicion = posicion0Division(div) + usuarios + i;
+      const posicion = posicionAbsoluta(div, usuarios + i + 1);
       const usuarioId = v4();
       await UsuarioModel.create({
         id: usuarioId,
@@ -159,17 +131,20 @@ export async function checkDivision(div: number, usuarios: number): Promise<void
       });
 
       for (let j = 0; j < 10; j++) {
-        crearCriatura(usuarioId);
+        creaturePromises.push(crearCriatura(usuarioId));
       }
       for (let k = 0; k < 10; k++) {
-        crearCriaturaAcademia(usuarioId);
+        creaturePromises.push(crearCriaturaAcademia(usuarioId));
       }
     }
+
+    await Promise.all(creaturePromises);
   }
 }
 
 export async function usuarioDivision(usuarioId: string): Promise<number> {
   const usuarioDoc = await UsuarioModel.get(usuarioId);
+  if (!usuarioDoc) return 1;
   const usuario = usuarioDoc.toJSON() as Usuario;
-  return usuario.division;
+  return usuario.division || 1;
 }

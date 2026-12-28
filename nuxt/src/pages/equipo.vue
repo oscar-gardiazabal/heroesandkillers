@@ -170,7 +170,7 @@
                             <tr>
                               <td>{{ $t("common.value") }}</td>
                               <td style="text-align: right">
-                                {{ item.valor }}
+                                {{ item.precio || 50 }}
                                 <span
                                   class="minBoton"
                                   style="font-size: 12px; padding: 0 0.4em"
@@ -246,9 +246,17 @@ export default Vue.extend({
       ];
     },
   },
+  activated() {
+    const ac = (this as any).$asyncComputed;
+    if (ac && ac.criaturas && typeof ac.criaturas.update === "function") {
+      ac.criaturas.update();
+    }
+  },
   asyncComputed: {
     criaturas: {
       async get() {
+        const uid = this.usuarioId;
+        if (!uid) return [];
         this.loadingCriaturas = true;
         try {
           const req = API_URL + "/criaturas/usuario";
@@ -272,7 +280,6 @@ export default Vue.extend({
       const precio = criatura.precio || 50;
 
       if (!criaturas) {
-        swal("!criaturas");
         return;
       }
 
@@ -291,10 +298,12 @@ export default Vue.extend({
 
       if (response && response.data) {
         perfilStore.perfil = response.data;
+        const index = criaturas.findIndex((c) => c.id == criatura.id);
+        if (index !== -1) {
+          criaturas.splice(index, 1);
+        }
+        perfilStore.refreshEquipo();
       }
-
-      const index = criaturas.findIndex((c) => c.id == criatura.id);
-      criaturas.splice(index, 1);
     },
   },
 });

@@ -39,6 +39,7 @@
           type="button"
           class="hud-pill hud-lang"
           :title="$t('hud.switchLang')"
+          :aria-label="$t('hud.switchLang')"
           @click="toggleLang"
         >
           <v-icon small>mdi-translate</v-icon>
@@ -50,6 +51,7 @@
           type="button"
           class="hud-pill hud-player"
           :title="$t('hud.renameTitle')"
+          :aria-label="$t('hud.renameTitle')"
           @click="abrirModalNombre"
         >
           <v-icon small>mdi-account-edit</v-icon>
@@ -61,9 +63,10 @@
           type="button"
           class="hud-pill hud-player"
           :title="$t('hud.signInTitle')"
+          :aria-label="$t('hud.signInTitle')"
           @click="abrirLogin"
         >
-          <v-icon small>mdi-google</v-icon>
+          <v-icon small>{{ isIOS ? "mdi-login" : "mdi-google" }}</v-icon>
           <span>{{ $t("hud.signIn") }}</span>
         </button>
 
@@ -79,13 +82,15 @@
         </nuxt-link>
 
         <nuxt-link
-          v-if="perfil && mensajesCount"
+          v-if="perfil"
           class="hud-pill"
           style="text-decoration: none"
+          :title="$t('nav.messages')"
+          :aria-label="$t('nav.messages')"
           to="/mensajes"
         >
           <v-icon small>mdi-forum</v-icon>
-          <span>{{ mensajesCount }}</span>
+          <span v-if="mensajesCount > 0">{{ mensajesCount }}</span>
         </nuxt-link>
       </div>
     </v-app-bar>
@@ -159,7 +164,7 @@ import NombreJugadorDialog from "@/components/modals/nombre-jugador.vue";
 import perfilStore from "@/store/perfil";
 import usersStore from "@/store/users";
 import localesStore from "@/store/locales";
-import { isNativeApp } from "@/libraries/native";
+import { isNativeApp, isIOSNative } from "@/libraries/native";
 
 export default Vue.extend({
   name: "DefaultLayout",
@@ -174,6 +179,7 @@ export default Vue.extend({
       deferredPrompt: null as any,
       isStandalone: false,
       isNative: false,
+      isIOS: false,
       isOffline: false,
     };
     return data as typeof data & {};
@@ -181,6 +187,7 @@ export default Vue.extend({
   mounted() {
     if (typeof window !== "undefined") {
       this.isNative = isNativeApp();
+      this.isIOS = isIOSNative();
       const mql = window.matchMedia && window.matchMedia("(display-mode: standalone)");
       this.isStandalone = Boolean(
         (mql && mql.matches) || (window.navigator as any).standalone
@@ -224,8 +231,9 @@ export default Vue.extend({
     },
     mensajesCount(): number {
       const mensajes = this.mensajes;
-      if (!mensajes) return 0;
-      return mensajes.length;
+      const perfil = this.perfil;
+      if (!mensajes || !perfil) return 0;
+      return mensajes.filter((m: any) => m && m.receptor === perfil.id && !m.leido).length;
     },
     isBattleRoute(): boolean {
       const name = String(this.$route.name || "");

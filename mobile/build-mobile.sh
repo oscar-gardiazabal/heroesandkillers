@@ -27,15 +27,16 @@ if [[ "$API_URL" == *"trycloudflare.com"* ]]; then
 fi
 
 echo "==> 1/4 Compilando Nuxt estatico (CAPACITOR_BUILD=true, APP_URL=${APP_URL}, API_URL=${API_URL})..."
+if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'nuxt-hak.abc-1'; then
+  docker start nuxt-hak.abc-1 >/dev/null 2>&1 && sleep 4 || true
+fi
 docker exec \
   -e NODE_ENV=production \
   -e NUXT_BUILD_DIR=.nuxt-mobile \
   -e CAPACITOR_BUILD=true \
   -e APP_URL="$APP_URL" \
   -e API_URL="$API_URL" \
-  nuxt-hak.abc-1 ./node_modules/.bin/nuxt generate
-
-rm -f "${ROOT_DIR}/nuxt/dist/404.html"
+  nuxt-hak.abc-1 sh -c "./node_modules/.bin/nuxt generate && rm -f dist/404.html"
 
 echo "==> 2/4 Sincronizando assets web en Capacitor (${TARGET})..."
 cd "$SCRIPT_DIR"

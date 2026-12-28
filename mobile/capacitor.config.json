@@ -5,17 +5,18 @@
   "backgroundColor": "#15100b",
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#15100b"
+    "backgroundColor": "#15100b",
+    "adjustMarginsForEdgeToEdge": "auto"
   },
   "ios": {
     "contentInset": "never",
     "backgroundColor": "#15100b",
-    "scheme": "com.heroesandkillers.app"
+    "scheme": "App"
   },
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 1500,
-      "launchAutoHide": false,
+      "launchAutoHide": true,
       "backgroundColor": "#15100b",
       "androidScaleType": "CENTER_CROP",
       "showSpinner": false

@@ -16,7 +16,7 @@ const schema = {
     index: { global: true },
   },
   editorId: {
-    type: Number,
+    type: String,
     index: { global: true },
   },
   estado: {
@@ -27,8 +27,11 @@ const schema = {
 }
 
 export default dynamoose.model("hak_tiempos", new dynamoose.Schema(schema, { timestamps: true }), {
-  // update: true,
-  // create: true,
+  create: process.env.NODE_ENV !== "production",
+  waitForActive: {
+    enabled: false,
+    check: { timeout: 180000, frequency: 1000 },
+  },
 });
 
 export type Tiempo = SchemaType<typeof schema>;

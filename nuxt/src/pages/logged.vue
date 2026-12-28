@@ -5,35 +5,62 @@
 </template>
 
 <script lang="ts">
-import _window from "@/libraries/window";
 import Vue from "@/libraries/vue";
 import axios from "@/libraries/axios";
 
 import { persistent } from "@/assets/js/storage";
-
 import usersStore from "@/store/users";
 
 export default Vue.extend({
   name: "Logged",
-  async beforeCreate() {
-    if (!process.client) return; // WAIT FOR CLIENT TO STORE LOCALLY
+  async mounted() {
+    if (!process.client) return;
 
     const route = this.$route;
+    const rawToken = route.query.access_token;
+    const accessToken = typeof rawToken === "string" ? rawToken.trim() : "";
 
-    // AUTHORIZATION
-    const accessToken = route.query.access_token;
-    const Authorization = accessToken ? "Bearer " + accessToken : "";
-    if (Authorization) {
+    if (accessToken) {
+      const Authorization = "Bearer " + accessToken;
       await persistent.setItem("Authorization", Authorization);
       axios.defaults.headers.Authorization = Authorization;
+      if (axios.defaults.headers.common) {
+        axios.defaults.headers.common.Authorization = Authorization;
+      }
+
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel("hk_auth");
+          bc.postMessage({ action: "access_token", token: accessToken });
+          bc.close();
+        } catch (_) {}
+      }
+
+      if (typeof window !== "undefined" && window.opener && !window.opener.closed) {
+        try {
+          window.opener.postMessage(
+            { action: "access_token", token: accessToken },
+            window.location.origin
+          );
+          window.close();
+          return;
+        } catch (_) {}
+      }
+
+      if (typeof window !== "undefined" && window.name === "hk_oauth_popup") {
+        try {
+          window.close();
+        } catch (_) {}
+      }
+
       await usersStore.reset(Authorization);
     }
 
-    const redirect = route.query.redirect
-      ? "" + route.query.redirect
-      : "/" || "/";
+    const rawRedirect = typeof route.query.redirect === "string" ? route.query.redirect : "/";
+    const safeRedirect =
+      rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") ? rawRedirect : "/";
 
-    this.$router.replace(redirect).catch(() => {});
+    this.$router.replace(safeRedirect).catch(() => {});
   },
 });
 </script>

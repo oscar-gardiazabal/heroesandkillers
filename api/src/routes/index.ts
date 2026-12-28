@@ -17,37 +17,27 @@ declare global {
 
 export const jwtMiddleware = jwt({
   secret: getJwtSecret(),
+  algorithms: ["HS256"],
   credentialsRequired: false
-});
+} as any);
 
-// router.use('/:controller', jwtMiddleware, async function (req, res, next) {
-//   return requestApi(req, res, next);
-// }, async function (err, req, res, next) {
-//   // IGNORE jwt ERRORS
-//   return requestApi(req, res, next);
-// })
-router.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, cache-control");
-  if (req.method === "OPTIONS") {
-    return res.status(200).end();
+function jwtErrorRecovery(err: any, req: express.Request, _res: express.Response, next: express.NextFunction) {
+  if (err && err.name === "UnauthorizedError") {
+    delete (req as any).user;
+    return next();
   }
-  next();
-});
+  return next(err);
+}
 
-router.use('/:controller', jwtMiddleware, async function (req, res, next) {
+router.use('/:controller', jwtMiddleware, jwtErrorRecovery, async function (req, res, next) {
   return requestApi(req, res, next);
 });
 
 async function requestApi(req, res, next) {
   const paramController = req.params.controller;
-  if (paramController.includes(".")) {
+  if (!paramController || !/^[a-zA-Z0-9]+$/.test(paramController)) {
     return res.status(404).end();
   }
-
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Headers", "*");
 
   let controller;
   try {
@@ -60,9 +50,5 @@ async function requestApi(req, res, next) {
   }
   return controller.default(req, res, next);
 }
-
-// router.get('/', function (req, res, next) {
-//   return res.send("express api")
-// });
 
 export default router;

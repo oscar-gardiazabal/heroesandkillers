@@ -18,7 +18,7 @@
             <div class="msg-item-head">
               <strong>{{ msg.asunto }}</strong>
               <span class="msg-meta">
-                {{ $t("messages.from") }}: {{ msg.emisor || $t("messages.system") }}
+                {{ $t("messages.from") }}: {{ resolveName(msg.emisor) || $t("messages.system") }}
               </span>
             </div>
             <p class="msg-item-body">{{ msg.mensaje }}</p>
@@ -37,7 +37,7 @@
           <div v-for="msg in sent" :key="msg.id" class="msg-item">
             <div class="msg-item-head">
               <strong>{{ msg.asunto }}</strong>
-              <span class="msg-meta">{{ $t("messages.to") }}: {{ msg.receptor }}</span>
+              <span class="msg-meta">{{ $t("messages.to") }}: {{ resolveName(msg.receptor) }}</span>
             </div>
             <p class="msg-item-body">{{ msg.mensaje }}</p>
           </div>
@@ -59,6 +59,7 @@ export default Vue.extend({
     return {
       tab: 0,
       mensajes: [] as any[],
+      clubNames: {} as Record<string, string>,
     };
   },
   computed: {
@@ -77,14 +78,36 @@ export default Vue.extend({
   async mounted() {
     await this.loadMessages();
   },
+  async activated() {
+    await this.loadMessages();
+  },
   methods: {
+    resolveName(id?: string): string {
+      if (!id) return "";
+      return this.clubNames[id] || id;
+    },
     async loadMessages() {
-      const response = await axios.get(API_URL + "/mensajes/usuario");
-      this.mensajes = (response && response.data) || [];
+      const [msgRes, rankRes] = await Promise.all([
+        axios.get(API_URL + "/mensajes/usuario"),
+        axios.get(API_URL + "/usuarios/ranking").catch(() => ({ data: [] })),
+      ]);
+      this.mensajes = (msgRes && msgRes.data) || [];
+      const map: Record<string, string> = {};
+      for (const u of (rankRes && rankRes.data) || []) {
+        if (u && u.id && u.username) {
+          map[u.id] = u.username;
+        }
+      }
+      if (perfilStore.perfil && perfilStore.perfil.id && perfilStore.perfil.username) {
+        map[perfilStore.perfil.id] = perfilStore.perfil.username;
+      }
+      this.clubNames = map;
     },
     async markRead(msg: any) {
-      await axios.post(API_URL + "/mensajes/leido/" + msg.id);
+      const res = await axios.post(API_URL + "/mensajes/leido/" + msg.id);
+      if (!res) return;
       msg.leido = 1;
+      perfilStore.refreshMensajes();
     },
   },
 });

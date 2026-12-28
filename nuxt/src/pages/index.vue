@@ -191,13 +191,24 @@ export default Vue.extend({
       return response && response.data;
     },
   },
+  activated() {
+    const ac = (this as any).$asyncComputed;
+    if (ac && this.division) {
+      ac.liga && ac.liga.update && ac.liga.update();
+      ac.prensa && ac.prensa.update && ac.prensa.update();
+      ac.calendarioDivision && ac.calendarioDivision.update && ac.calendarioDivision.update();
+    }
+  },
   watch: {
     perfil: {
       immediate: true,
       handler(perfil) {
-        if (perfil) {
+        if (perfil && perfil.division) {
           this.division = perfil.division;
           this.subdivision = perfil.division;
+        } else {
+          this.division = null;
+          this.subdivision = null;
         }
       },
     },
@@ -209,7 +220,7 @@ export default Vue.extend({
     async enviarMensajePrensa(): Promise<void> {
       const division = this.division;
       const usuario = this.usuarioId;
-      const mensaje = this.mensaje;
+      const mensaje = (this.mensaje || "").trim();
       const prensa = this.prensa;
 
       if (!mensaje) {
@@ -217,7 +228,7 @@ export default Vue.extend({
         return;
       }
 
-      prensa && prensa.push({ id: 0, division, usuario, mensaje });
+      prensa && prensa.push({ id: "tmp_" + Date.now(), division, usuario, mensaje } as any);
       this.mensaje = "";
 
       await axios.post(API_URL + "/mensajes/prensa", { mensaje });

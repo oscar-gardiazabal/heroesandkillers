@@ -1,7 +1,5 @@
-import CriaturaModel from "@/models/criatura";
 import { Batalla } from "@/models/batalla";
-
-import { getCriaturasUsuario, crearCriatura } from "@/services/criaturas";
+import { guardarEquipo } from "@/services/criaturas";
 
 const campoBatallaX = 1400;
 const campoBatallaY = 500;
@@ -9,88 +7,85 @@ const campoBatallaY = 500;
 const VPArquero = 30;
 const VPMAGO = 15;
 
-let muertes = "";
-
 type CalcularBatallaType = { resultado: string, muertes: string, batalla: any[] };
 export async function calcularBatalla1(batalla: Batalla): Promise<CalcularBatallaType> {
-  muertes = "";
-
+  const muertesList: string[] = [];
   let anterior;
 
   let equipo1 = batalla.alinLoc && JSON.parse(batalla.alinLoc);
   if (!equipo1 || !equipo1.length) {
-    equipo1 = (await CriaturaModel.scan({ usuario: batalla.eqLocId }).exec()).slice(0, 5);
-    if (!equipo1 || !equipo1.length) throw "!equipo1 " + batalla.eqLocId;
+    equipo1 = (await guardarEquipo(batalla.eqLocId, batalla.tipo, false)).slice(0, 5);
+    if (!equipo1 || !equipo1.length) throw new Error("!equipo1 " + batalla.eqLocId);
   }
 
   let equipo2 = batalla.alinVis && JSON.parse(batalla.alinVis);
-  // if (!equipo2) throw "!equipo2 " + batalla.eqVisId;
-
   if (!equipo2 || !equipo2.length) {
-    equipo2 = (await CriaturaModel.scan({ usuario: batalla.eqVisId }).exec()).slice(0, 5);
-    if (!equipo2) throw "!equipo2 scan " + batalla.eqVisId;
+    equipo2 = (await guardarEquipo(batalla.eqVisId, batalla.tipo, false)).slice(0, 5);
+    if (!equipo2 || !equipo2.length) throw new Error("!equipo2 " + batalla.eqVisId);
   }
 
-  // FIX NO CREATURES USER:
-  if (!equipo2.length) {
-    const promises: any[] = [];
-    for (let j = 0; j < 10; j++) {
-      promises.push(crearCriatura(batalla.eqVisId));
-    }
-    await Promise.all(promises);
+  const equipo1Clone = JSON.parse(JSON.stringify(equipo1));
+  const equipo2Clone = JSON.parse(JSON.stringify(equipo2));
 
-    equipo2 = (await getCriaturasUsuario(batalla.eqVisId)).slice(0, 5);
-  }
-
-  if (!equipo2 || !equipo2.length) throw "!equipo2 fix " + batalla.eqVisId;
-
-  const criaturas = { ...criaturasBatalla(equipo1), ...criaturasBatalla(equipo2) }
+  const criaturas = { ...criaturasBatalla(equipo1Clone), ...criaturasBatalla(equipo2Clone) };
 
   const random = Math.random();
 
-  const spriteEquipo1 = equipar(equipo1, 1);
-  const spriteEquipo2 = equipar(equipo2, 2);
+  const spriteEquipo1 = equipar(equipo1Clone, 1);
+  const spriteEquipo2 = equipar(equipo2Clone, 2);
 
   let equiposCalculo = ordenarIniciativa(criaturas, spriteEquipo1, spriteEquipo2);
 
-  let cargarBatalla: any[] = [];
+  const cargarBatalla: any[] = [];
   let muertos1 = 0;
   let muertos2 = 0;
 
   let frame = 0;
 
-  while (muertos1 < equipo1.length && muertos2 < equipo2.length) {
+  while (muertos1 < equipo1Clone.length && muertos2 < equipo2Clone.length) {
     muertos1 = 0;
     muertos2 = 0;
 
     for (let i = 0; i < equiposCalculo.length; i++) {
-
-      if (1 == equiposCalculo[i].equipo) {
-        equiposCalculo = IA(criaturas, equiposCalculo, 1, i, random);
-        if (equiposCalculo[i].vida <= 0) {
+      if (1 === equiposCalculo[i].equipo) {
+        equiposCalculo = IA(criaturas, equiposCalculo, 1, i, random, muertesList);
+        if (equiposCalculo[i].estado === "muerto") {
           muertos1++;
         }
       }
-      if (2 == equiposCalculo[i].equipo) {
-        equiposCalculo = IA(criaturas, equiposCalculo, 2, i, random);
-        if (equiposCalculo[i].vida <= 0) {
+      if (2 === equiposCalculo[i].equipo) {
+        equiposCalculo = IA(criaturas, equiposCalculo, 2, i, random, muertesList);
+        if (equiposCalculo[i].estado === "muerto") {
           muertos2++;
         }
       }
     }
 
-    // cargarBatalla[frame] = copiarFrameAcademia(criaturas, anterior, equiposCalculo);
     cargarBatalla[frame] = copiarFrame(anterior, equiposCalculo);
-
     anterior = JSON.parse(JSON.stringify(equiposCalculo));
 
     frame++;
     if (frame > 1000) break;
   }
 
+  if (muertos1 === muertos2 && muertos1 < equipo1Clone.length && muertos2 < equipo2Clone.length) {
+    let hp1 = 0;
+    let hp2 = 0;
+    for (const u of equiposCalculo) {
+      if (u.estado === "muerto") continue;
+      if (u.equipo === 1) hp1 += Math.max(0, Number(u.vida) || 0);
+      if (u.equipo === 2) hp2 += Math.max(0, Number(u.vida) || 0);
+    }
+    if (hp1 >= hp2) {
+      muertos2 = Math.min(equipo2Clone.length, muertos2 + 1);
+    } else {
+      muertos1 = Math.min(equipo1Clone.length, muertos1 + 1);
+    }
+  }
+
   return {
     resultado: muertos2 + "-" + muertos1,
-    muertes,
+    muertes: muertesList.length ? muertesList.join(",") + "," : "",
     batalla: cargarBatalla
   };
 }
@@ -247,7 +242,14 @@ function eliminarStats(criat, anterior) {
   return criat;
 }
 
-export function IA(criaturas, conjunto, equipo: number, posicion: number, random: number) {
+export function IA(
+  criaturas,
+  conjunto,
+  equipo: number,
+  posicion: number,
+  random: number,
+  muertesList: string[] = []
+) {
   let statsAliado;
   let statsEnemigo;
   let stats;
@@ -298,82 +300,70 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
   stats.arm = criaturas[stats.id].arm;
   stats.def = criaturas[stats.id].def;
 
-  if (stats.efecto != null) {
-
+  if (stats.efecto != null && stats.estado !== 'muerto') {
     for (let i = stats.efecto.length - 1; i >= 0; i--) {
       stats.efecto[i].rgEfecto--;
-      var rgEfecto = stats.efecto[i].rgEfecto;
-      var efecto = stats.efecto[i].efecto;
+      const rgEfectoTick = stats.efecto[i].rgEfecto;
+      const efectoTick = stats.efecto[i].efecto;
 
-      if (efecto == "fuego") {
-        if (rgEfecto % 12 == 0) {
+      if (efectoTick == "fuego") {
+        if (rgEfectoTick % 12 == 0) {
           const fDmg = stats.efecto[i].dano || Math.max(2, Math.round(criatura.poder * 0.25));
-          magia(criatura, stats, fDmg);
+          const caster = stats.efecto[i].casterId ? criaturas[stats.efecto[i].casterId] : criatura;
+          magia(caster || criatura, stats, fDmg);
         }
-
-      } else if (efecto == "hielo") {
+      } else if (efectoTick == "hielo") {
         stats.vel = stats.vel * 0.5;
-
-      } else if (efecto == "rayo") {
+      } else if (efectoTick == "rayo") {
         stats.vel = 0;
         criatura.rgMovimiento = 0;
         criatura.rgAtaque = -1;
-        if (rgEfecto == 0) {
+        if (rgEfectoTick == 0) {
           criatura.rgAtaque = 999;
         }
-
-      } else if (efecto == "piedra") {
-        stats.arm = stats.arm * 1.4;
-        stats.def = stats.def * 1.2;
-
-      } else if (efecto == "veneno") {
-        if (rgEfecto % 20 == 0) {
-          golpe(criatura, stats, Math.max(1, Math.round(stats.vida * 0.05)));
+      } else if (efectoTick == "piedra") {
+        stats.arm = Math.max(0.15, stats.arm * 0.7);
+        stats.def = Math.max(0.15, stats.def * 0.8);
+      } else if (efectoTick == "veneno") {
+        if (rgEfectoTick % 20 == 0 && stats.vida > 0) {
+          const caster = stats.efecto[i].casterId ? criaturas[stats.efecto[i].casterId] : criatura;
+          golpe(caster || criatura, stats, Math.max(1, Math.round(stats.vida * 0.05)));
         }
       }
 
-      if (rgEfecto == 0) {
+      if (rgEfectoTick <= 0) {
         stats.efecto.splice(i, 1);
       }
     }
   }
 
-  if (criatura.rgProyectil == 0) {
+  if (criatura.rgProyectil == 0 && stats.estado !== 'muerto') {
     if (criatura.clase == 'mago') {
       const imp = stats.objetivoProyectil;
-
-      // var elemento = false;
-      var objetivo, efecto, rgEfecto, danoExtra = 0;
-      // if (typeof criaturas[stats.id].elemento != 'undefined' && criaturas[stats.id].elemento != "") {
-      //   elemento = true;
-      //   efecto = criaturas[stats.id].elemento;
-      //   if (efecto == "fuego") {
-      //     danoExtra = criatura.poder * 2;
-      //   }
-      // }
-
-      for (const enemigo of statsEnemigo) {
-
-        if ((enemigo.x < imp.x + 50 && enemigo.x > imp.x - 50) && (enemigo.y < imp.y + 50 && enemigo.y > imp.y - 50)) {
-
-          criatObj = criaturas[enemigo.id];
-          magia(criatObj, enemigo, Math.round((criatura.poder * 0.7 + danoExtra) * criatObj.def));
-
-          // if (elemento) {
-          //   efectoElemento(enemigo, efecto);
-          // }
+      const danoExtra = 0;
+      if (imp) {
+        for (const enemigo of statsEnemigo) {
+          if ((enemigo.x < imp.x + 50 && enemigo.x > imp.x - 50) && (enemigo.y < imp.y + 50 && enemigo.y > imp.y - 50)) {
+            criatObj = criaturas[enemigo.id];
+            const defMult = typeof enemigo.def === "number" ? enemigo.def : criatObj.def;
+            magia(criatura, enemigo, Math.round((criatura.poder * 0.7 + danoExtra) * defMult));
+          }
         }
       }
-
     } else if (criatura.clase == 'arquero') {
-      var objetivo = conjunto.find(c => c.id == stats.objetivoProyectil);
-      criatObj = criaturas[objetivo.id];
-      golpe(criatObj, objetivo, Math.round(criatura.dano * 0.8 * criatObj.arm));
-
+      const objetivo = conjunto.find((c) => c.id == stats.objetivoProyectil);
+      if (objetivo && objetivo.estado !== 'muerto') {
+        criatObj = criaturas[objetivo.id];
+        const armMult = typeof objetivo.arm === "number" ? objetivo.arm : criatObj.arm;
+        golpe(criatura, objetivo, Math.round(criatura.dano * 0.8 * armMult));
+      }
     } else if (criatura.clase == 'healer') {
-      var objetivo = conjunto.find(c => c.id == stats.objetivoProyectil);
-      criatObj = criaturas[objetivo.id];
-      magia(criatObj, objetivo, Math.round(criatura.poder * 0.8 * criatObj.def));
+      const objetivo = conjunto.find((c) => c.id == stats.objetivoProyectil);
+      if (objetivo && objetivo.estado !== 'muerto') {
+        criatObj = criaturas[objetivo.id];
+        const defMult = typeof objetivo.def === "number" ? objetivo.def : criatObj.def;
+        magia(criatura, objetivo, Math.round(criatura.poder * 0.8 * defMult));
+      }
     }
   }
 
@@ -386,11 +376,10 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
           criatura.muerto = 80;
           criatura.rgEspecial = 999;
           criatura.vel = criatura.vel * 1.5;
-          criatura.ataq = criatura.ataq * 1.5;
+          criatura.ataq = Math.max(12, Math.round(criatura.ataq * 0.67));
           criatura.actitud = "agresivo";
-
         } else {
-          if (criatura.muerto == 0) {
+          if (criatura.muerto <= 0) {
             muerto = true;
           } else {
             criatura.muerto--;
@@ -399,10 +388,10 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       }
       if (muerto) {
         stats.estado = 'muerto';
-        if (typeof stats.objetivo == "undefined") {
+        if (typeof stats.objetivo == "undefined" && statsEnemigo.length > 0) {
           stats.objetivo = statsEnemigo[0].id;
         }
-        statsObjetivo = conjunto.find(c => c.id == stats.objetivo);
+        statsObjetivo = conjunto.find((c) => c.id == stats.objetivo);
         stats.sprite = direccionAccion("muer");
       }
     }
@@ -411,51 +400,42 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
   if (stats.estado != 'muerto') {
 
     if (criatura.rgParado < 3) {
-      console.log("criatura.rgParado", criatura.rgParado);
       avanzarTurno();
       criatura.rgParado++;
       return conjunto;
     }
 
-    let existeEnemigo = false;
-
-    if (statsEnemigo.length > 0) {
-      existeEnemigo = true;
-    }
+    const existeEnemigo = statsEnemigo.length > 0;
 
     if (existeEnemigo) {
-      const conjuntoObjectivo = conjunto.find(c => c.id == stats.objetivo);
+      const conjuntoObjectivo = conjunto.find((c) => c.id == stats.objetivo);
 
       if (criatura.rgAtaque == 6) {
-        statsObjetivo = conjuntoObjectivo;
+        statsObjetivo = conjuntoObjectivo || getObjetivo();
 
-        let distancia;
-        stats.estado = 'golpe';
-        if (criatura.clase == 'barbaro' || criatura.clase == 'paladin' || criatura.clase == 'shinobi') {
-          if (typeof statsObjetivo == 'undefined') {
-            // alert($.param(statsEnemigo))
-            console.log(statsEnemigo)
+        if (statsObjetivo) {
+          let distancia;
+          stats.estado = 'golpe';
+          if (criatura.clase == 'barbaro' || criatura.clase == 'paladin' || criatura.clase == 'shinobi') {
+            criatObj = criaturas[statsObjetivo.id];
+            const armMult = typeof statsObjetivo.arm === "number" ? statsObjetivo.arm : criatObj.arm;
+            const dmgMelee = Math.round(criatura.dano * armMult);
+            golpe(criatura, statsObjetivo, dmgMelee);
+            if (criatObj && criatObj.mutacion == 'puas' && statsObjetivo.vida > 0) {
+              golpe(criatObj, stats, Math.max(1, Math.round(dmgMelee * 0.2)));
+            }
+          } else if (criatura.clase == 'arquero' || criatura.clase == 'healer') {
+            stats.objetivoProyectil = statsObjetivo.id;
+            distancia = distanciaRel(stats, statsObjetivo);
+            criatura.rgProyectil = Math.max(1, Math.floor(distancia / criatura.velocidadProyectil));
+          } else if (criatura.clase == 'mago') {
+            stats.objetivoProyectil = {
+              x: statsObjetivo.x,
+              y: statsObjetivo.y
+            };
+            distancia = distanciaRel(stats, statsObjetivo);
+            criatura.rgProyectil = Math.max(1, Math.floor(distancia / criatura.velocidadProyectil));
           }
-          criatObj = criaturas[stats.objetivo];
-          const dmgMelee = Math.round(criatura.dano * criatObj.arm);
-          golpe(criatObj, statsObjetivo, dmgMelee);
-          if (criatObj && criatObj.mutacion == 'puas' && statsObjetivo.vida > 0) {
-            golpe(criatura, stats, Math.max(1, Math.round(dmgMelee * 0.2)));
-          }
-
-        } else if (criatura.clase == 'arquero' || criatura.clase == 'healer') {
-          stats.objetivoProyectil = statsObjetivo.id;
-          distancia = distanciaRel(stats, statsObjetivo);
-          criatura.rgProyectil = Math.floor(distancia / criatura.velocidadProyectil);
-
-        } else if (criatura.clase == 'mago') {
-          stats.objetivoProyectil = {
-            x: statsObjetivo.x,
-            y: statsObjetivo.y
-          };
-          distancia = distanciaRel(stats, statsObjetivo);
-          criatura.rgProyectil = Math.floor(distancia / criatura.velocidadProyectil);
-
         }
 
       } else if (criatura.rgAtaque == 7) {
@@ -464,7 +444,6 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       } else if (criatura.especial < 16) {
 
         if (criatura.clase == 'barbaro') {
-          console.log("x", stats.x, criatura.arrayDespl[criatura.especial].x)
           stats.x = criatura.arrayDespl[criatura.especial].x;
           stats.y = criatura.arrayDespl[criatura.especial].y;
 
@@ -472,9 +451,10 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
             stats.estado = "finEspecial";
             moverVacio();
             statsObjetivo = conjuntoObjectivo;
-            if (getDistancia(statsObjetivo, stats) < 50) {
-              var c = criaturas[stats.objetivo];
-              magia(c, statsObjetivo, Math.round(criatura.poder));
+            if (statsObjetivo && getDistancia(statsObjetivo, stats) < 50) {
+              const c = criaturas[statsObjetivo.id];
+              const defMult = typeof statsObjetivo.def === "number" ? statsObjetivo.def : c.def;
+              magia(criatura, statsObjetivo, Math.round(criatura.poder * defMult));
 
               if (statsObjetivo.vida > 0 && typeof criatura.elemento != 'undefined') {
                 efectoElemento(statsObjetivo, criatura.elemento, 0.7);
@@ -499,9 +479,9 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
             stats.estado = "finEspecial";
             for (const enemigo of statsEnemigo) {
               if ((enemigo.x < stats.x + 100 && enemigo.x > stats.x - 100) && (enemigo.y < stats.y + 100 && enemigo.y > stats.y - 100)) {
-
-                var c = criaturas[enemigo.id];
-                magia(c, enemigo, Math.round(criatura.poder * 0.7 * criaturas[enemigo.id].def));
+                const c = criaturas[enemigo.id];
+                const defMult = typeof enemigo.def === "number" ? enemigo.def : c.def;
+                magia(criatura, enemigo, Math.round(criatura.poder * 0.7 * defMult));
 
                 if (enemigo.vida > 0 && typeof criatura.elemento != 'undefined') {
                   efectoElemento(enemigo, criatura.elemento, 0.7);
@@ -521,9 +501,9 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
 
             for (const enemigo of statsEnemigo) {
               if ((enemigo.x < stats.x + 95 && enemigo.x > stats.x - 95) && (enemigo.y < stats.y + 95 && enemigo.y > stats.y - 95)) {
-
-                var c = criaturas[enemigo.id];
-                golpe(c, enemigo, Math.round((criatura.dano * 1.05 + criatura.poder * 0.35) * c.arm));
+                const c = criaturas[enemigo.id];
+                const armMult = typeof enemigo.arm === "number" ? enemigo.arm : c.arm;
+                golpe(criatura, enemigo, Math.round((criatura.dano * 1.05 + criatura.poder * 0.35) * armMult));
 
                 if (enemigo.vida > 0 && typeof criatura.elemento != 'undefined') {
                   efectoElemento(enemigo, criatura.elemento, 0.7);
@@ -538,9 +518,9 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
 
             for (const enemigo of statsEnemigo) {
               if ((enemigo.x < stats.x + 110 && enemigo.x > stats.x - 110) && (enemigo.y < stats.y + 110 && enemigo.y > stats.y - 110)) {
-
-                var c = criaturas[enemigo.id];
-                golpe(c, enemigo, Math.round((criatura.dano * 0.85 + criatura.poder * 0.45) * c.arm));
+                const c = criaturas[enemigo.id];
+                const armMult = typeof enemigo.arm === "number" ? enemigo.arm : c.arm;
+                golpe(criatura, enemigo, Math.round((criatura.dano * 0.85 + criatura.poder * 0.45) * armMult));
 
                 if (enemigo.vida > 0) {
                   const pushDx = enemigo.x - stats.x;
@@ -560,12 +540,11 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
           if (criatura.especial == 15) {
             stats.estado = "finEspecial";
 
-            for (const aliado of statsAliado) {
+            for (const aliado of [stats, ...statsAliado]) {
               if ((aliado.x < stats.x + 500 && aliado.x > stats.x - 500) && (aliado.y < stats.y + 500 && aliado.y > stats.y - 500)) {
-
-                if (aliado && aliado.vida > 0) {
+                if (aliado && aliado.vida > 0 && aliado.estado !== 'muerto') {
                   cura(aliado, Math.round(criatura.poder * 0.8));
-                  if (typeof criatura.elemento != 'undefined') {
+                  if (criatura.elemento === "piedra" || criatura.elemento === "naturaleza") {
                     efectoElemento(aliado, criatura.elemento, 0.7);
                   }
                 }
@@ -642,14 +621,14 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
           }
         }
 
-      } else if (criatura.rgAtaque > criatura.ataq && conjuntoObjectivo && conjuntoObjectivo.vida > 0 && getDistancia(conjuntoObjectivo, stats) <= criatura.alcance) {
+      } else if (criatura.rgAtaque > criatura.ataq && conjuntoObjectivo && conjuntoObjectivo.estado !== 'muerto' && getDistancia(conjuntoObjectivo, stats) <= criatura.alcance) {
         statsObjetivo = conjuntoObjectivo;
         reaccion('atacar');
 
-      } else if (stats.estado == 'perseguir' && conjuntoObjectivo && conjuntoObjectivo.vida > 0) {
+      } else if (stats.estado == 'perseguir' && conjuntoObjectivo && conjuntoObjectivo.estado !== 'muerto') {
         statsObjetivo = conjuntoObjectivo;
         perseguir();
-      } else if (stats.estado == 'huir' && conjuntoObjectivo && conjuntoObjectivo.vida > 0) {
+      } else if (stats.estado == 'huir' && conjuntoObjectivo && conjuntoObjectivo.estado !== 'muerto') {
         statsObjetivo = conjuntoObjectivo;
 
         huir();
@@ -778,7 +757,7 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
   function obtenerEquipo(equipo) {
     const retorno: any[] = [];
     for (const criatura of conjunto) {
-      if (criatura.vida > 0 && criatura.equipo == equipo) {
+      if (criatura.estado !== 'muerto' && criatura.equipo == equipo) {
         retorno.push(criatura);
       }
     }
@@ -788,7 +767,7 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
   function cortarEquipo(equipo, id: string): any[] {
     const retorno: any[] = [];
     for (const criatura of equipo) {
-      if (criatura.id != id && criatura.vida > 0) {
+      if (criatura.id != id && criatura.estado !== 'muerto') {
         retorno.push(criatura);
       }
     }
@@ -938,24 +917,29 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
   }
 
   function perseguir() {
+    const moveVel = typeof stats.vel === "number" ? stats.vel : criatura.vel;
+    if (moveVel <= 0) {
+      Para();
+      return;
+    }
 
     function Aba() {
       desvioX = stats.x;
-      desvioY = stats.y + criatura.vel;
+      desvioY = stats.y + moveVel;
       colisiones(desvioX, desvioY);
     }
     function Arr() {
       desvioX = stats.x;
-      desvioY = stats.y - criatura.vel
+      desvioY = stats.y - moveVel;
       colisiones(desvioX, desvioY);
     }
     function Der() {
-      desvioX = stats.x + criatura.vel;
+      desvioX = stats.x + moveVel;
       desvioY = stats.y;
       colisiones(desvioX, desvioY);
     }
     function Izq() {
-      desvioX = stats.x - criatura.vel;
+      desvioX = stats.x - moveVel;
       desvioY = stats.y;
       colisiones(desvioX, desvioY);
     }
@@ -964,14 +948,15 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       stats.y = desvioY;
     }
 
-    var varX = statsObjetivo.x - stats.x;
-    var varY = statsObjetivo.y - stats.y;
-    var perseguirX = stats.x;
-    var perseguirY = stats.y;
+    const varX = statsObjetivo.x - stats.x;
+    const varY = statsObjetivo.y - stats.y;
+    let perseguirX = stats.x;
+    let perseguirY = stats.y;
 
-    if (varX || varY) {
-      perseguirX = stats.x + Math.round((criatura.vel * (varX / (Math.abs(varX) + Math.abs(varY)))));
-      perseguirY = stats.y + Math.round((criatura.vel * (varY / (Math.abs(varX) + Math.abs(varY)))));
+    const denom = Math.abs(varX) + Math.abs(varY);
+    if (denom > 0) {
+      perseguirX = stats.x + Math.round(moveVel * (varX / denom));
+      perseguirY = stats.y + Math.round(moveVel * (varY / denom));
     }
 
     let desvioX;
@@ -980,14 +965,12 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
     colisiones(perseguirX, perseguirY);
 
     if (!bloqueadoAliado && !bloqueadoEnemigo && !bloqueadoObjetivo) {
-      console.log(111, perseguirX, perseguirY)
       stats.x = perseguirX;
       stats.y = perseguirY;
       stats.sprite = direccionSprite('perseguir');
 
     } else if ((!bloqueadoAliadoY && !bloqueadoEnemigoY && !bloqueadoAliadoX && !bloqueadoEnemigoX) &&
       (bloqueadoObjetivoY || bloqueadoObjetivoX)) {
-      console.log(222)
 
       let desviarX = stats.x;
       let desviarY = stats.y;
@@ -1042,7 +1025,6 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       }
 
     } else if ((bloqueadoAliadoX || bloqueadoEnemigoX) && !bloqueadoObjetivo) {
-      console.log(333)
 
       if (stats.sprite != 'moveArr' && stats.sprite != 'moveArrDer' && stats.sprite != 'moveArrIzq' && stats.sprite != 'moveAba' && stats.sprite != 'moveAbaDer' && stats.sprite != 'moveAbaIzq') {
 
@@ -1099,7 +1081,6 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       }
 
     } else if ((bloqueadoAliadoY || bloqueadoEnemigoY) && !bloqueadoObjetivo) {
-      console.log(444)
 
       if (stats.sprite != 'moveDer' && stats.sprite != 'moveArrDer' && stats.sprite != 'moveArrIzq' && stats.sprite != 'moveIzq' && stats.sprite != 'moveAbaDer' && stats.sprite != 'moveAbaIzq') {
 
@@ -1156,8 +1137,6 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       }
 
     } else {
-      console.log(555)
-
       perseguirY = stats.y;
       colisiones(perseguirX, perseguirY);
 
@@ -1167,9 +1146,9 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
         stats.sprite = direccionSprite('perseguir');
       } else {
         perseguirX = stats.x;
-        perseguirY = stats.y + (criatura.vel * (varY / (Math.abs(varX) + Math.abs(varY))));
+        perseguirY = denom > 0 ? Math.round(stats.y + moveVel * (varY / denom)) : stats.y;
         colisiones(perseguirX, perseguirY);
-        if (!bloqueadoAliadoX && !bloqueadoEnemigoX && !bloqueadoObjetivoX) {
+        if (!bloqueadoAliadoY && !bloqueadoEnemigoY && !bloqueadoObjetivoY) {
           stats.x = perseguirX;
           stats.y = perseguirY;
           stats.sprite = direccionSprite('perseguir');
@@ -1179,24 +1158,15 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       }
     }
 
-    // CÓDIGO CONTRA ERRORES(desactivar xa ver los errores)
-    // if ((stats.x == statsObjetivo.x && stats.y == statsObjetivo.y) || isNaN(stats.x) || isNaN(stats.y)) {
-    //   if (random * 2 > 1) {
-    //     stats.x = statsObjetivo.x - (random * criatura.vel);
-    //   } else {
-    //     stats.x = statsObjetivo.x + (random * criatura.vel);
-    //   }
-    //   if (random * 2 > 1) {
-    //     stats.y = statsObjetivo.y - (random * criatura.vel);
-    //   } else {
-    //     stats.y = statsObjetivo.y + (random * criatura.vel);
-    //   }
-    // }
-
     reaccion('perseguir');
   }
 
   function huir() {
+    const moveVel = typeof stats.vel === "number" ? stats.vel : criatura.vel;
+    if (moveVel <= 0) {
+      Para();
+      return;
+    }
 
     function desviar() {
       stats.x = desvioX;
@@ -1205,9 +1175,13 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
 
     let varX = statsObjetivo.x - stats.x;
     let varY = statsObjetivo.y - stats.y;
+    if (varX === 0 && varY === 0) {
+      varX = equipo === 1 ? 1 : -1;
+    }
+    const denom = Math.abs(varX) + Math.abs(varY);
 
-    const huirX = Math.round(stats.x - (criatura.vel * (varX / (Math.abs(varX) + Math.abs(varY)))));
-    const huirY = Math.round(stats.y - (criatura.vel * (varY / (Math.abs(varX) + Math.abs(varY)))));
+    const huirX = Math.round(stats.x - moveVel * (varX / denom));
+    const huirY = Math.round(stats.y - moveVel * (varY / denom));
 
     let desvioX;
     let desvioY;
@@ -1227,11 +1201,11 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
         }
       }
 
-      desvioX = stats.x - Math.round(criatura.vel * (varX / Math.abs(varX)));
+      desvioX = stats.x - Math.round(moveVel * (varX / Math.abs(varX)));
       desvioY = stats.y;
       colisiones(desvioX, desvioY);
       if (bloqueadoAliadoX || bloqueadoEnemigoX) {
-        desvioX = stats.x + Math.round(criatura.vel * (varX / Math.abs(varX)));
+        desvioX = stats.x + Math.round(moveVel * (varX / Math.abs(varX)));
         desvioY = stats.y;
         colisiones(desvioX, desvioY);
         if (bloqueadoAliadoX || bloqueadoEnemigoX) {
@@ -1253,12 +1227,12 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       }
 
       desvioX = stats.x;
-      desvioY = stats.y - (criatura.vel * (varY / Math.abs(varY)));
+      desvioY = Math.round(stats.y - moveVel * (varY / Math.abs(varY)));
 
       colisiones(desvioX, desvioY);
       if (bloqueadoAliadoY || bloqueadoEnemigoY) {
         desvioX = stats.x;
-        desvioY = stats.y + (criatura.vel * (varY / Math.abs(varY)));
+        desvioY = Math.round(stats.y + moveVel * (varY / Math.abs(varY)));
         colisiones(desvioX, desvioY);
         if (bloqueadoAliadoY || bloqueadoEnemigoY) {
           Para();
@@ -1344,12 +1318,14 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
 
 
   function direccionAccion(accion) {
+    if (!statsObjetivo) {
+      return accion + (equipo === 1 ? 'Der' : 'Izq');
+    }
 
     const variacionX = Math.abs(stats.x - statsObjetivo.x);
     const variacionY = Math.abs(stats.y - statsObjetivo.y);
 
     if (variacionX > 2 * variacionY) {
-
       if (statsObjetivo.x > stats.x) {
         return accion + 'Der';
       }
@@ -1379,11 +1355,13 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
     if (statsObjetivo.x < stats.x && statsObjetivo.y < stats.y) {
       return accion + 'ArrIzq';
     }
+    return accion + (equipo === 1 ? 'Der' : 'Izq');
   }
 
-  function contarKill(idObjetivo) {
-    if (stats.id != idObjetivo) {
-      muertes = muertes + stats.id + ":" + idObjetivo + ",";
+  function contarKill(idAtacante, idObjetivo) {
+    const killer = idAtacante || stats.id;
+    if (killer && idObjetivo && killer != idObjetivo) {
+      muertesList.push(killer + ":" + idObjetivo);
     }
   }
 
@@ -1423,23 +1401,27 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
     }
   }
 
-  function golpe(criatura, objetivo, golpe) {
-    danoCausado(criatura, objetivo, golpe)
-    objetivo.golpe = golpe;
+  function golpe(atacante, objetivo, dmgVal) {
+    if (!objetivo || objetivo.estado === 'muerto') return;
+    danoCausado(atacante, objetivo, dmgVal);
+    objetivo.golpe = Math.max(1, dmgVal);
   }
 
-  function magia(criatura, objetivo, golpe) {
-    danoCausado(criatura, objetivo, golpe)
-    objetivo.magia = golpe;
+  function magia(atacante, objetivo, dmgVal) {
+    if (!objetivo || objetivo.estado === 'muerto') return;
+    danoCausado(atacante, objetivo, dmgVal);
+    objetivo.magia = Math.max(1, dmgVal);
   }
 
-  function danoCausado(criatura, objetivo, golpe) {
-    const dmg = Math.max(1, golpe);
+  function danoCausado(atacante, objetivo, rawDmg) {
+    if (!objetivo || objetivo.estado === 'muerto') return;
+    const wasAlive = objetivo.vida > 0;
+    const dmg = Math.max(1, rawDmg);
     objetivo.vida = objetivo.vida - dmg;
-    if (objetivo.vida <= 0) {
-      contarKill(objetivo.id);
+    if (wasAlive && objetivo.vida <= 0) {
+      contarKill(atacante && atacante.id, objetivo.id);
     }
-    if (criatura.golpeMax < dmg) criatura.golpeMax = dmg;
+    if (atacante && atacante.golpeMax < dmg) atacante.golpeMax = dmg;
   }
 
   function cura(objetivo, cura) {
@@ -1457,11 +1439,12 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
 
   function efectoElemento(objetivo, efecto, fraccion) {
     if (!efecto || !objetivo) return;
+    let rgEfecto = 0;
     let fuegoDano = 0;
 
     if (efecto == "fuego") {
       rgEfecto = 36;
-      const objDef = (criaturas[objetivo.id] && criaturas[objetivo.id].def) || 1;
+      const objDef = (typeof objetivo.def === "number" ? objetivo.def : (criaturas[objetivo.id] && criaturas[objetivo.id].def)) || 1;
       fuegoDano = Math.max(2, Math.round(criatura.poder * fraccion * 0.35 * objDef));
 
     } else if (efecto == "rayo") {
@@ -1485,15 +1468,16 @@ export function IA(criaturas, conjunto, equipo: number, posicion: number, random
       return;
     }
 
-    const obj: any = {};
-    obj.efecto = efecto;
-    obj.rgEfecto = rgEfecto;
+    const obj: any = {
+      efecto,
+      rgEfecto,
+      casterId: stats.id,
+    };
     if (fuegoDano > 0) obj.dano = fuegoDano;
     if (typeof objetivo.efecto != 'undefined' && objetivo.efecto != null) {
       objetivo.efecto[objetivo.efecto.length] = obj;
     } else {
-      objetivo.efecto = [];
-      objetivo.efecto[0] = obj;
+      objetivo.efecto = [obj];
     }
   }
 }
@@ -1502,27 +1486,32 @@ function equipar(criaturas, equipo) {
   let x;
   let y;
 
-  const criaturasRetorno: { id, equipo, vida, x, y, estado, sprite, z }[] = [];
+  const criaturasRetorno: any[] = [];
 
   for (let i = 0; i < criaturas.length; i++) {
+    const gx = Math.max(0, Math.min(2, Number(criaturas[i].x) || 0));
+    const gy = Math.max(0, Math.min(4, Number(criaturas[i].y) || 0));
     const dist = campoBatallaY / 8;
-    y = criaturas[i].y * dist + (campoBatallaY - dist * 4) / 2;
+    y = gy * dist + (campoBatallaY - dist * 4) / 2;
     if (equipo == 1) {
-      x = criaturas[i].x * dist + 400;
+      x = gx * dist + 400;
     } else {
-      x = campoBatallaX - (criaturas[i].x * 100 + 400);
+      x = campoBatallaX - (gx * 100 + 400);
     }
 
     criaturasRetorno[i] = {
       id: criaturas[i].id,
       equipo: equipo,
       vida: criaturas[i].vida,
+      vel: criaturas[i].vel,
+      arm: criaturas[i].arm,
+      def: criaturas[i].def,
       y: y,
       x: x,
       estado: 'parado',
-      sprite: 'paraDer',
+      sprite: equipo === 1 ? 'paraDer' : 'paraIzq',
       z: 0
-    }
+    };
   }
 
   return criaturasRetorno;
@@ -1533,6 +1522,20 @@ function criaturasBatalla(equipo) {
 
   for (var i = 0; i < equipo.length; i++) {
     const criatura = equipo[i];
+    const fuerza = Number(criatura.fuerza) || 0;
+    const magia = Number(criatura.magia) || 0;
+    const agilidad = Number(criatura.agilidad) || 0;
+    const reflejos = Number(criatura.reflejos) || 0;
+    const constitucion = Math.max(1, Number(criatura.constitucion) || 1);
+    const defensa = Number(criatura.defensa) || 0;
+    const reaccion = Number(criatura.reaccion) || 0;
+    criatura.fuerza = fuerza;
+    criatura.magia = magia;
+    criatura.agilidad = agilidad;
+    criatura.reflejos = reflejos;
+    criatura.constitucion = constitucion;
+    criatura.defensa = defensa;
+    criatura.reaccion = reaccion;
 
     criatura.rgAtaque = 999;
     criatura.rgParado = 0;
@@ -1542,18 +1545,18 @@ function criaturasBatalla(equipo) {
 
     criatura.golpeMax = 0;
     criatura.curaMax = 0;
-    criatura.dano = Math.max(5, Math.round(criatura.fuerza * 2));
-    criatura.ataq = Math.max(24, Math.round(50 - criatura.agilidad / 4));
-    criatura.vel = criatura.agilidad / 10 + 4;
-    criatura.reac = 20 - criatura.reaccion / 8;
+    criatura.dano = Math.max(5, Math.round(fuerza * 2));
+    criatura.ataq = Math.max(24, Math.round(50 - agilidad / 4));
+    criatura.vel = agilidad / 10 + 4;
+    criatura.reac = 20 - reaccion / 8;
     criatura.alto = 30;
     criatura.ancho = 25;
     criatura.efecto = null;
-    criatura.vida = criatura.constitucion * 10;
-    criatura.arm = Math.max(0.25, (100 - (criatura.reflejos / 2)) / 100);
-    criatura.def = Math.max(0.25, (100 - (criatura.defensa / 2)) / 100);
+    criatura.vida = constitucion * 10;
+    criatura.arm = Math.max(0.25, (100 - (reflejos / 2)) / 100);
+    criatura.def = Math.max(0.25, (100 - (defensa / 2)) / 100);
     criatura.alcance = 30;
-    criatura.poder = Math.max(5, Math.round(criatura.magia * 2));
+    criatura.poder = Math.max(5, Math.round(magia * 2));
     criatura.reacEspecial = 250;
 
     if (typeof criatura.clase == 'undefined' || criatura.clase == '') {
@@ -1563,8 +1566,8 @@ function criaturasBatalla(equipo) {
       criatura.actitud = 'moderado';
     }
 
-    var clasePrincipal = criatura.clases.split(";")[0].split(":")[0];
-    if (clasePrincipal != criatura.clase)
+    const clasePrincipal = ((criatura.clases || "").split(";")[0] || "").split(":")[0];
+    if (clasePrincipal && clasePrincipal != criatura.clase)
       criatura.reac = criatura.reac + 5;
 
     if (criatura.clase == 'barbaro') {
@@ -1629,25 +1632,31 @@ function criaturasBatalla(equipo) {
 }
 
 function ordenarIniciativa(criaturas, equipo1, equipo2) {
-  const equipos = [...equipo1, ...equipo2];
-
-  for (let i = 0; i < equipos.length; i++) {
-    for (let j = 0; j < equipos.length; j++) {
-
-      if (equipos[i].iniciativa < equipos[j].iniciativa) {
-        const tempVal = equipos[j];
-        equipos[j] = equipos[i];
-        equipos[i] = tempVal;
-      }
-    }
+  const interleaved: any[] = [];
+  const maxLen = Math.max(equipo1.length, equipo2.length);
+  for (let idx = 0; idx < maxLen; idx++) {
+    if (equipo1[idx]) interleaved.push(equipo1[idx]);
+    if (equipo2[idx]) interleaved.push(equipo2[idx]);
   }
+
+  const equipos = interleaved
+    .map((unit, orderIdx) => {
+      const c = criaturas[unit.id] || {};
+      const iniciativa = (Number(c.agilidad) || 0) + (Number(c.reaccion) || 0);
+      return { unit, iniciativa, orderIdx };
+    })
+    .sort((a, b) => {
+      if (b.iniciativa !== a.iniciativa) return b.iniciativa - a.iniciativa;
+      return a.orderIdx - b.orderIdx;
+    })
+    .map((entry) => entry.unit);
 
   for (let k = 0; k < equipos.length; k++) {
     const criaturaId = equipos[k].id;
-    if (!criaturaId) throw "!criaturaId " + k
+    if (!criaturaId) throw new Error("!criaturaId " + k);
 
     const criatura = criaturas[criaturaId];
-    if (!criatura) throw "!criatura " + criaturaId + " in " + JSON.stringify(criaturas);
+    if (!criatura) throw new Error("!criatura " + criaturaId);
 
     criatura.i = k;
     equipos[k].z = k;

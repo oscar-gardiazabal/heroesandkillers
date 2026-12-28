@@ -62,138 +62,74 @@ export async function scan(model: ModelType<Document>, req, scan?: Scan | Query)
   // const scan = model.scan(where);
 
   scan = scan || model.scan();
-  for (const key in req.query) {
-    console.log("key", key, indexes.includes(key))
+  const queryParams = (req && req.query) || {};
+  const rawOrderParam = queryParams.orderBy || queryParams.orderby;
+  const orderBy = typeof rawOrderParam === "string" ? rawOrderParam.trim() : "";
+
+  for (const key in queryParams) {
     if (indexes.includes(key)) {
-      const value = req.query[key];
+      const rawValue = queryParams[key];
+      const value = Array.isArray(rawValue) ? String(rawValue[0] || "") : typeof rawValue === "string" ? rawValue : "";
+      if (value === "" && rawValue === undefined) {
+        continue;
+      }
 
       if (value.includes("%")) {
         scan.where(key).contains(value.replace(/%/g, ""));
       } else {
-        const values = [value];
-        if (Number(value)) values.unshift(Number(value));
+        const values: any[] = [value];
+        if (value.trim() !== "" && !Number.isNaN(Number(value))) {
+          values.unshift(Number(value));
+        }
         scan.where(key).in(values);
       }
     }
   }
 
-  // if (req.query.with) {
-  //   options.include = options.include || [];
-  //   const values = req.query.with.split(",");
-  //   for (const value of values) {
-  //     options.include.push(value);
-  //   }
-  // }
-
-  let attributes = req.query.attributes || req.query.attrs || req.query.pluck;
-  if (attributes && req.query.orderBy) {
-    attributes = attributes ? attributes + "," + req.query.orderBy : req.query.orderBy;
+  let attributesRaw = queryParams.attributes || queryParams.attrs || queryParams.pluck;
+  let attributes = typeof attributesRaw === "string" ? attributesRaw : "";
+  if (attributes && orderBy) {
+    attributes = attributes + "," + orderBy;
   }
 
   if (attributes) {
-    let attrs = attributes.split(",");
-    attrs = attrs.map((attr) => {
-      return attr.replace(/^-/g, '');
-    });
-    scan.attributes(attrs);
-  }
-
-  // // COMPLEX 'where' ARRAYS
-  // if (req.query.where) {
-  //   let where = "";
-  //   try {
-  //     where = JSON.parse(req.query.where);
-  //   } catch (e) {
-  //     //
-  //   }
-
-  //   if (where) {
-  //     Object.assign(options.where, where);
-  //   } else {
-  //     const values = req.query.where.split(",");
-  //     options.where[values[0]] = values[1];
-  //   }
-  // }
-
-  // if (req.query.orWhere) {
-  //   const orWhere = JSON.parse(req.query.orWhere);
-
-  //   options.where[Op.or] = options.where[Op.or] || [];
-
-  //   for (const q of orWhere) {
-  //     const or = {};
-  //     or[q[0]] = q[1];
-  //     options.where[Op.or].push(or)
-  //   }
-  // }
-
-  // if (req.query.groupBy) {
-  //   let group = "";
-  //   try {
-  //     group = JSON.parse(req.query.groupBy);
-  //   } catch (e) {
-  //     //
-  //   }
-
-  //   if (group) {
-  //     options.group = group;
-  //   } else {
-  //     const values = req.query.groupBy.split(",");
-  //     options.group = values;
-  //   }
-  // }
-
-  // if (req.query.limit) {
-  //   options.limit = Number(req.query.limit);
-  // }
-
-  // if (req.query.offset) {
-  //   options.offset = Number(req.query.offset);
-  // }
-
-  // const aggr = req.query.aggr || req.query.aggregate;
-
-  // //first, count, sum, max..
-  // if (aggr) {
-  //   if ("first" == aggr) {
-  //     return model.findOne(options);
-  //   }
-
-  //   if ("last" == aggr) {
-  //     options.order = options.order || [];
-  //     options.order = ['created_at', 'DESC'];
-  //     return model.findOne(options);
-  //   }
-  // }
-
-  // const result = await model.findAll(options);
-  let result = await scan.exec();
-
-  // ORDER
-  const orderBy = "" + (req.query.orderBy || req.query.orderby);
-  if (orderBy) {
-    const orders = orderBy.split(",");
-
-    for (const order of orders) {
-      if ("-" == order[0]) {
-        const cleanOrder = order.substring(1);
-        result = result.sort((a, b) => {
-          return (b[cleanOrder] || 0) - (a[cleanOrder] || 0);
-        })
-      } else {
-        result = result.sort((a, b) => {
-          return (a[order] || 0) - (b[order] || 0);
-        })
-      }
+    let attrs = attributes
+      .split(",")
+      .map((attr) => attr.trim().replace(/^-/g, ""))
+      .filter(Boolean);
+    if (attrs.length) {
+      scan.attributes(Array.from(new Set(attrs)));
     }
   }
 
-  if (req.query.pluck) {
-    return map(result, req.query.pluck);
+  let result = await (scan as any).all().exec();
+
+  // ORDER
+  if (orderBy) {
+    const orders = orderBy.split(",").map((o) => o.trim()).filter(Boolean);
+
+    for (const order of orders) {
+      const desc = "-" === order[0];
+      const field = desc ? order.substring(1) : order;
+      result = result.sort((a, b) => {
+        const va = a[field];
+        const vb = b[field];
+        if (typeof va === "string" && typeof vb === "string") {
+          return desc ? vb.localeCompare(va) : va.localeCompare(vb);
+        }
+        const na = Number(va) || 0;
+        const nb = Number(vb) || 0;
+        return desc ? nb - na : na - nb;
+      });
+    }
   }
 
-  if (req.query.keyBy) {
-    return keyBy(result, req.query.keyBy);
+  if (typeof queryParams.pluck === "string" && queryParams.pluck) {
+    return map(result, queryParams.pluck);
+  }
+
+  if (typeof queryParams.keyBy === "string" && queryParams.keyBy) {
+    return keyBy(result, queryParams.keyBy);
   }
 
   return result || [];

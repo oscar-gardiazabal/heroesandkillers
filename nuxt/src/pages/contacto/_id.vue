@@ -136,9 +136,15 @@
                   <span v-else>-</span>
                 </td>
                 <td style="text-align: center">
-                  <v-btn icon small :to="'/batallas/' + item.id">
+                  <v-btn
+                    v-if="canWatchMatch(item)"
+                    icon
+                    small
+                    :to="'/batallas/' + item.id"
+                  >
                     <v-icon small>mdi-eye</v-icon>
                   </v-btn>
+                  <v-icon v-else small style="opacity: 0.35">mdi-clock-outline</v-icon>
                 </td>
               </tr>
             </template>
@@ -229,6 +235,12 @@ export default Vue.extend({
     getEdad,
     getMedia,
     getNombre,
+    canWatchMatch(item: any): boolean {
+      if (!item) return false;
+      if (item.resultado) return true;
+      const nowSec = Math.floor(Date.now() / 1000);
+      return Number(item.fecha || 0) > 0 && Number(item.fecha) <= nowSec;
+    },
     async loadClub() {
       if (!this.contactoId) return;
       this.loading = true;

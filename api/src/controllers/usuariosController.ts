@@ -3,26 +3,119 @@ import express from 'express';
 import UsuarioModel from "@/models/usuario";
 
 import { ensureUsuarioId, eliminarCuentaUsuario, getLiga, getUsuariosDivision } from "@/services/usuario";
-import { guardarEquipo } from "@/services/criaturas";
+import {
+  guardarEquipo,
+  ENTRENO_KEYS,
+  VALID_CLASES,
+  VALID_ACTITUDES,
+} from "@/services/criaturas";
 
 const router = express.Router();
 const ALLOWED_SELF_FIELDS = ["alin", "alinAcad", "entreno", "graficos", "username"] as const;
+
+function redactPublicUsuario(raw: any) {
+  const u = typeof raw.toJSON === "function" ? raw.toJSON() : Object.assign({}, raw);
+  u.alin = "";
+  u.alinAcad = "";
+  u.entreno = "";
+  u.pujas = "";
+  u.graficos = "";
+  u.academia = "";
+  u.oro = 0;
+  return u;
+}
+
+function validateEntrenoPayload(raw: any): string | null {
+  let obj: any = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return null;
+  }
+  const clean: Record<string, number> = {};
+  let sum = 0;
+  for (const k of ENTRENO_KEYS) {
+    const val = Number(obj[k] !== undefined ? obj[k] : 0);
+    if (!Number.isFinite(val) || val < 0 || val > 4 || Math.round(val) !== val) {
+      return null;
+    }
+    clean[k] = val;
+    sum += val;
+  }
+  if (sum > 13) {
+    return null;
+  }
+  return JSON.stringify(clean);
+}
+
+function validateAlinPayload(raw: any): string | null {
+  let parsed: any = raw;
+  if (typeof raw === "string") {
+    if (raw.trim() === "") return "";
+    try {
+      parsed = JSON.parse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+
+  if (Array.isArray(parsed)) {
+    if (parsed.length > 5) return null;
+    const seen = new Set<string>();
+    const cleanArr: any[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id) {
+        return null;
+      }
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const pos = Math.floor(Number(item.posicion));
+      if (!Number.isFinite(pos) || pos < 0 || pos > 14) return null;
+      const clase = VALID_CLASES.indexOf(item.clase) !== -1 ? item.clase : "barbaro";
+      const actitud = VALID_ACTITUDES.indexOf(item.actitud) !== -1 ? item.actitud : "moderado";
+      cleanArr.push({ id: item.id, posicion: pos, clase, actitud });
+    }
+    return JSON.stringify(cleanArr);
+  }
+
+  const keys = Object.keys(parsed);
+  if (keys.length > 5) return null;
+  const cleanMap: Record<string, any> = {};
+  for (const cid of keys) {
+    const cfg = parsed[cid];
+    if (!cid || !cfg || typeof cfg !== "object") return null;
+    const x = Math.floor(Number(cfg.x));
+    const y = Math.floor(Number(cfg.y));
+    if (!Number.isFinite(x) || x < 0 || x > 2) return null;
+    if (!Number.isFinite(y) || y < 0 || y > 4) return null;
+    const clase = VALID_CLASES.indexOf(cfg.clase) !== -1 ? cfg.clase : "barbaro";
+    const actitud = VALID_ACTITUDES.indexOf(cfg.actitud) !== -1 ? cfg.actitud : "moderado";
+    cleanMap[cid] = { x, y, clase, actitud };
+  }
+  return JSON.stringify(cleanMap);
+}
 
 router.get("/", async function (req, res) {
   const user = req.user;
   if (!user) return res.status(401).end("!user");
 
   const usuarioId = await ensureUsuarioId(user);
-  console.log("usuarioId", usuarioId)
   const usuario = await UsuarioModel.get(usuarioId);
-
   res.send(usuario);
 });
 
 router.get("/ranking", async function (_req, res) {
-  const raw = ((await UsuarioModel.scan().exec()) || []) as any[];
+  const raw = ((await UsuarioModel.scan().all().exec()) || []) as any[];
   const list = raw
-    .map((u) => (typeof u.toJSON === "function" ? u.toJSON() : u))
+    .map((u) => redactPublicUsuario(u))
     .filter((u) => u && u.id)
     .sort((a, b) => {
       const divDiff = Number(a.division || 99) - Number(b.division || 99);
@@ -32,16 +125,33 @@ router.get("/ranking", async function (_req, res) {
   res.send(list.slice(0, 50));
 });
 
-router.get("/:usuarioId", async function (req, res) {
-  const usuarioId = req.params.usuarioId;
-  const usuario = await UsuarioModel.get(usuarioId);
-  res.send(usuario);
-});
-
 router.get("/alin/:usuarioId", async function (req, res) {
   const usuarioId = req.params.usuarioId;
-  const alin = await guardarEquipo(usuarioId);
-  res.send(alin);
+  let requesterUsuarioId = "";
+  if (req.user && req.user.id) {
+    try {
+      requesterUsuarioId = await ensureUsuarioId(req.user);
+    } catch (_) {}
+  }
+
+  const alin = await guardarEquipo(usuarioId, undefined, false);
+  if (requesterUsuarioId === usuarioId) {
+    return res.send(alin);
+  }
+
+  const redacted = alin.map((raw: any) => {
+    const c = Object.assign({}, raw);
+    delete c.usuario;
+    delete c.fuerza;
+    delete c.magia;
+    delete c.agilidad;
+    delete c.reflejos;
+    delete c.constitucion;
+    delete c.defensa;
+    delete c.reaccion;
+    return c;
+  });
+  res.send(redacted);
 });
 
 router.get("/liga/:division", async function (req, res) {
@@ -49,6 +159,24 @@ router.get("/liga/:division", async function (req, res) {
   if (!division) return res.status(400).end("!division");
   const alin = await getLiga(division);
   res.send(alin);
+});
+
+router.get("/:usuarioId", async function (req, res) {
+  const usuarioId = req.params.usuarioId;
+  const usuarioDoc = await UsuarioModel.get(usuarioId);
+  if (!usuarioDoc) return res.status(404).end("!usuario");
+
+  let requesterUsuarioId = "";
+  if (req.user && req.user.id) {
+    try {
+      requesterUsuarioId = await ensureUsuarioId(req.user);
+    } catch (_) {}
+  }
+
+  if (requesterUsuarioId === usuarioId) {
+    return res.send(usuarioDoc);
+  }
+  res.send(redactPublicUsuario(usuarioDoc));
 });
 
 router.post("/me", async function (req, res) {
@@ -62,6 +190,36 @@ router.post("/me", async function (req, res) {
   for (const field of ALLOWED_SELF_FIELDS) {
     if (field in body) {
       updateData[field] = body[field];
+    }
+  }
+
+  if ("entreno" in updateData) {
+    const validEntreno = validateEntrenoPayload(updateData.entreno);
+    if (validEntreno === null) {
+      return res.status(400).end("Configuración de entrenamiento inválida");
+    }
+    updateData.entreno = validEntreno;
+  }
+
+  if ("alin" in updateData) {
+    const validAlin = validateAlinPayload(updateData.alin);
+    if (validAlin === null) {
+      return res.status(400).end("Alineación inválida");
+    }
+    updateData.alin = validAlin;
+  }
+
+  if ("alinAcad" in updateData) {
+    const validAlinAcad = validateAlinPayload(updateData.alinAcad);
+    if (validAlinAcad === null) {
+      return res.status(400).end("Alineación de academia inválida");
+    }
+    updateData.alinAcad = validAlinAcad;
+  }
+
+  if ("graficos" in updateData) {
+    if (typeof updateData.graficos !== "string" || updateData.graficos.length > 64) {
+      return res.status(400).end("Configuración gráfica inválida");
     }
   }
 

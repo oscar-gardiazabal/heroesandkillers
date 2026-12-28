@@ -95,14 +95,6 @@ export function load(hash?, callback?) {
   }
 }
 
-if (process.client) {
-  window.onload = load;
-  $(window).on('hashchange', function () {
-    var hash = location.hash.split("#")[1];
-    load(hash);
-  });
-}
-
 export function cargar(pagina?, id?) {
   console.log("pagina = " + pagina + " " + id);
   if (!pagina) {
@@ -215,16 +207,8 @@ export function getProximaBatalla() {
 }
 
 export async function getEquipoAcademia() {
-  const global = globalStore.global;
-
-  if (global.equipoAcademia) return;
-
-  const req = API_URL + "/getEquipoAcademia";
-  const response = await axios.get(req);
-  const data = response.data;
-
-  global.equipoAcademia = data;
-  return data;
+  const response = await axios.get(API_URL + "/criaturas/academia/usuario");
+  return response && response.data;
 }
 
 function ordenarCarga() {
