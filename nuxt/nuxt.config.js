@@ -84,10 +84,16 @@ const config = {
         prettify: false
       },
       scss: {
-        implementation: require('sass')
+        implementation: require('sass'),
+        sassOptions: {
+          fiber: false
+        }
       },
       sass: {
-        implementation: require('sass')
+        implementation: require('sass'),
+        sassOptions: {
+          fiber: false
+        }
       },
       // https://github.com/nuxt/nuxt.js/issues/7328
       imgUrl: { esModule: false }

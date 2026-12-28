@@ -29,6 +29,7 @@ workflows:
           node -v
           cd nuxt
           npm ci --ignore-scripts || npm install --ignore-scripts --no-audit --no-fund
+          rm -rf node_modules/fibers
           NODE_ENV=production NUXT_BUILD_DIR=.nuxt-mobile CAPACITOR_BUILD=true APP_URL="$APP_URL" API_URL="$API_URL" ./node_modules/.bin/nuxt generate
           test -f dist/index.html
           rm -f dist/404.html
