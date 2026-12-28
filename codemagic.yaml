@@ -19,18 +19,23 @@ workflows:
     scripts:
       - name: Build static Nuxt bundle
         script: |
-          export NVM_DIR="$HOME/.nvm"
-          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-          nvm install 16 && nvm use 16
+          set -e
+          NODE16_DIR="$HOME/node16"
+          if [ ! -x "$NODE16_DIR/bin/node" ]; then
+            mkdir -p "$NODE16_DIR"
+            curl -fsSL https://nodejs.org/dist/v16.20.2/node-v16.20.2-darwin-arm64.tar.gz | tar -xz -C "$NODE16_DIR" --strip-components=1
+          fi
+          export PATH="$NODE16_DIR/bin:$PATH"
+          node -v
           cd nuxt
           npm ci --ignore-scripts || npm install --ignore-scripts --no-audit --no-fund
           NODE_ENV=production NUXT_BUILD_DIR=.nuxt-mobile CAPACITOR_BUILD=true APP_URL="$APP_URL" API_URL="$API_URL" ./node_modules/.bin/nuxt generate
+          test -f dist/index.html
           rm -f dist/404.html
       - name: Sync Capacitor iOS & CocoaPods
         script: |
-          export NVM_DIR="$HOME/.nvm"
-          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-          nvm use 22 || nvm install 22
+          set -e
+          node -v
           cd mobile
           npm ci
           npx cap sync ios
@@ -38,6 +43,7 @@ workflows:
           pod install --repo-update
       - name: Set build number & apply code signing profiles
         script: |
+          set -e
           ruby -e '
             require "xcodeproj"
             proj = Xcodeproj::Project.open("mobile/ios/App/App.xcodeproj")
@@ -50,6 +56,7 @@ workflows:
           xcode-project use-profiles
       - name: Build IPA for App Store Connect
         script: |
+          set -e
           xcode-project build-ipa \
             --workspace mobile/ios/App/App.xcworkspace \
             --scheme App
